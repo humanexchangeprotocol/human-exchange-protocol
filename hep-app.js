@@ -3178,6 +3178,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var _xb = document.getElementById('exchange-close'); if (_xb) _xb.style.visibility = '';
     document.querySelectorAll('#exchange-body .hs-step').forEach(s => s.classList.remove('active'));
     document.getElementById('ex-step-' + step).classList.add('active');
+    setTimeout(exPairKick, 0); // v2.162.0: a pair on a step shown again gets its wave back
     // Sync 3-step indicator (role-aware).
     // Mapping flow steps to indicator steps:
     //   connect, verify    -> 1 (Connect: codes shown, codes match)
@@ -12937,6 +12938,109 @@ function init() {
     }
     return '<div class="exs-wait" id="ex-cr-wait" style="padding:15px 0;"><i></i>Waiting for ' + (named ? n + '\u2019s' : 'their') + ' proposal</div>';
   }
+  // ===== The pair on the proposal (ruled Nov 30 by Michael, mockup Q9pgaHbrVimHTvss2R3q2V; from the Oct 22
+  // demo, where an exchange ran backwards). Every proposal screen (the chain read's choice, the lists, the
+  // picked item, the form, Wait, and the confirmer's Review) carries the two faces: you on the left, the other
+  // person on the right, on both phones. Only the line between them changes side: the undulating wave of the
+  // close (Michael, Nov 30: keep the undulating line), travelling toward the one who is paid, with the number
+  // above it once it is known. Under each name its role, Provides in blue and Receives in amber (rule 16).
+  // Under the faces one plain sentence, "You are paying Paul 400." / "Paul is paying you 400." (the word is
+  // "paid", ruled Oct 29). Display only: nothing here is sent anywhere.
+  var _exPairSeq = 0, _exPairRaf = 0;
+  function exPairFace(cx, name, photo, isYou, role) {
+    var fill = isYou ? 'var(--accent-light)' : 'var(--bg-input)';
+    var col = isYou ? 'var(--accent)' : 'var(--text-dim)';
+    var rc = role === 'provider' ? 'var(--accent)' : 'var(--amber)';
+    var g = '<g>';
+    if (role) g += '<circle cx="' + cx + '" cy="70" r="40" fill="none" stroke="' + rc + '" stroke-width="2"/>';
+    g += '<circle cx="' + cx + '" cy="70" r="34" fill="' + fill + '"/>';
+    if (photo) {
+      var cid = 'exs-pc' + (++_exPairSeq);
+      g += '<clipPath id="' + cid + '"><circle cx="' + cx + '" cy="70" r="34"/></clipPath>'
+        + '<image href="' + esc(photo) + '" x="' + (cx - 34) + '" y="36" width="68" height="68" preserveAspectRatio="xMidYMid slice" clip-path="url(#' + cid + ')"/>';
+    } else {
+      g += '<text x="' + cx + '" y="79" text-anchor="middle" font-size="24" font-weight="600" fill="' + col + '">' + esc(exInitial(name)) + '</text>';
+    }
+    // A face has about 100 px of room for its name: a long name shows its first word, then is cut.
+    var nm = isYou ? 'You' : String(name || '');
+    if (nm.length > 12) { nm = nm.trim().split(/\s+/)[0]; if (nm.length > 12) nm = nm.slice(0, 11) + '\u2026'; }
+    g += '<text x="' + cx + '" y="130" text-anchor="middle" font-size="15" font-weight="600" fill="var(--text)">' + esc(nm) + '</text>';
+    if (role) g += '<text x="' + cx + '" y="150" text-anchor="middle" font-size="13" fill="' + rc + '">' + (role === 'provider' ? 'Provides' : 'Receives') + '</text>';
+    return g + '</g>';
+  }
+  // The close's wave (exPlayCompletion), at full height, mirrored when it runs to the left.
+  function exPairWaveD(toRight, t) {
+    var d = '';
+    for (var x = 96; x <= 206; x += 2) {
+      var env = Math.sin(Math.PI * (x - 96) / 110);
+      var y = 70 + env * 9 * Math.sin((x - 96) / 9 - t * 7);
+      d += (x === 96 ? 'M' : 'L') + (toRight ? x : 304 - x) + ' ' + y.toFixed(1) + ' ';
+    }
+    return d;
+  }
+  function exPairFmt(v) { return (v === '' || v === null || v === undefined || isNaN(Number(v))) ? '' : Number(v).toLocaleString(); }
+  function exPairSVG(dir, other, value) {
+    var myName = (state.declarations && state.declarations.name) || 'You';
+    var meRole = dir === 'provided' ? 'provider' : dir === 'received' ? 'receiver' : null;
+    var otherRole = dir === 'provided' ? 'receiver' : dir === 'received' ? 'provider' : null;
+    var ht = dir ? 160 : 140;
+    var h = '<svg class="exs-pair" width="304" height="' + ht + '" viewBox="0 0 304 ' + ht + '" role="img" aria-label="' + esc(exPairLine(dir, other, value) || 'You and ' + other) + '">';
+    h += exPairFace(52, myName, exMyPhoto(), true, meRole);
+    h += exPairFace(252, other, exOtherPhoto(exRVTs()), false, otherRole);
+    if (dir) {
+      var toRight = dir === 'received'; // toward the one who is paid: right when you pay, left when you are paid
+      h += '<path class="exs-pairwave" data-r="' + (toRight ? 1 : 0) + '" d="' + exPairWaveD(toRight, 0) + '" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/>';
+      h += '<path d="' + (toRight ? 'M202 61 L212 70 L202 79' : 'M102 61 L92 70 L102 79') + '" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>';
+      h += '<text class="exs-pair-val" x="152" y="44" text-anchor="middle" font-size="26" font-weight="600" fill="var(--text)">' + exPairFmt(value) + '</text>';
+    }
+    return h + '</svg>';
+  }
+  function exPairLine(dir, other, value) {
+    if (!dir) return '';
+    var named = other && other !== 'The other person';
+    var s = dir === 'received' ? 'You are paying ' + (named ? other : 'the other person') : (named ? other : 'The other person') + ' is paying you';
+    var v = exPairFmt(value);
+    return s + (v ? ' ' + v : '') + '.';
+  }
+  // o: { dir, other, value, pick (true on the chain read: the two rows that choose), sw (onclick of Switch, or none) }
+  function exPairBlock(o) {
+    var h = exPairSVG(o.dir, o.other, o.value);
+    if (!o.dir) {
+      if (!o.pick) return h;
+      var n = o.other && o.other !== 'The other person' ? esc(o.other) : '';
+      h += '<div style="margin-top:6px">';
+      h += '<button class="exs-row" style="text-align:left;" onclick="App.exCRPick(\'received\')"><div class="exs-rowmain"><div class="exs-body">You are paying ' + (n || 'the other person') + '</div></div><span class="exs-dir-arrow" aria-hidden="true">&rarr;</span></button>';
+      h += '<button class="exs-row" style="text-align:left;" onclick="App.exCRPick(\'provided\')"><div class="exs-rowmain"><div class="exs-body">' + (n || 'The other person') + ' is paying you</div></div><span class="exs-dir-arrow" aria-hidden="true">&larr;</span></button>';
+      return h + '</div>';
+    }
+    h += '<div class="exs-pair-line">' + esc(exPairLine(o.dir, o.other, o.value)) + '</div>';
+    if (o.sw) h += '<div style="text-align:center; margin-top:8px;"><button class="exs-switch" onclick="' + o.sw + '">Switch</button></div>';
+    setTimeout(exPairKick, 0);
+    return h;
+  }
+  function exPairRule() { return '<div style="border-top:1px solid var(--border); margin:16px 0;"></div>'; }
+  function exPayLabel() { return _exBeat.dir === 'provided' ? 'Paid to you' : 'You pay'; }
+  // The form's number, typed: the pair and its sentence follow it.
+  function exPairLive(host, dir, other, value) {
+    if (!host) return;
+    var t = host.querySelector('.exs-pair-val'); if (t) t.textContent = exPairFmt(value);
+    var l = host.querySelector('.exs-pair-line'); if (l) l.textContent = exPairLine(dir, other, value);
+  }
+  // One clock for every wave on screen; it stops when none is showing (a hidden step, a closed sheet).
+  function exPairKick() {
+    if (_exPairRaf) return;
+    try { if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch (_) {}
+    var t0 = performance.now();
+    function frame(now) {
+      var ws = document.querySelectorAll('path.exs-pairwave'), live = 0, t = (now - t0) / 1000;
+      for (var i = 0; i < ws.length; i++) {
+        if (!ws[i].getClientRects().length) continue;
+        live++; ws[i].setAttribute('d', exPairWaveD(ws[i].getAttribute('data-r') === '1', t));
+      }
+      _exPairRaf = live ? requestAnimationFrame(frame) : 0;
+    }
+    _exPairRaf = requestAnimationFrame(frame);
+  }
   // The proposer's decision happens on the chain read (ruled Oct 2,
   // tenth session): below a thin line, Who is providing? with the two
   // boxes, which collapses after choosing into one sentence with a
@@ -12944,14 +13048,10 @@ function init() {
   // separate who and doors screens.
   function exCRProposerHTML() {
     var other = exPartnerName(), d = _exBeat.dir;
+    // v2.162.0: the pair replaces the two boxes and the caption (see The pair, above).
     var h = '<div style="border-top:1px solid var(--border); margin:4px 0 16px;"></div>';
-    if (!d) {
-      h += '<div class="exs-t" style="text-align:center;">Who is providing?</div><div style="height:14px"></div>';
-      h += '<div class="exs-boxes">' + exBoxHTML('You', false, "App.exCRPick('provided')") + exBoxHTML(other, false, "App.exCRPick('received')") + '</div>';
-      return h;
-    }
-    var line = d === 'provided' ? 'You are providing to ' + esc(other) : esc(other) + ' is providing to you';
-    h += '<div class="exs-caprow" style="justify-content:space-between; text-align:left;"><span class="exs-body">' + line + '</span><button class="exs-switch" onclick="App.exCRSwitch()">Switch</button></div>';
+    h += exPairBlock({ dir: d, other: other, value: '', pick: true, sw: d ? 'App.exCRSwitch()' : '' });
+    if (!d) return h;
     h += '<div style="height:10px"></div>';
     var svcN = d === 'provided' ? exServices().length + pkList().length : 0;
     var pastN = exOwnActs(d).length;
@@ -12971,6 +13071,8 @@ function init() {
   function exCRActionRefresh() {
     var slot = document.getElementById('ex-cr-action');
     if (slot) slot.innerHTML = exCRActionHTML();
+    // v2.162.0: once the direction is chosen the three rows sit under the pair; bring them into view (no animation, rule 4a).
+    if (slot && _exBeat.dir && sessionRole === 'proposer') { try { var r = slot.getBoundingClientRect(); if (r.bottom > window.innerHeight) slot.scrollIntoView({ block: 'end' }); } catch (_) {} }
   }
   function exChainReadIsFloor() {
     return typeof sessionProposal !== 'undefined' && !!sessionProposal;
@@ -13045,23 +13147,22 @@ function init() {
       exFrameHeader();
       var o = _exRV.other || exPartnerName();
       var iProvide = p.myDirection === 'provided';
-      var cap = st === 'wait' ? 'Sent to ' + esc(o) : (iProvide ? 'You are providing to ' + esc(o) : esc(o) + ' is providing to you');
-      var giver = iProvide ? esc(o) + ' gives' : 'You give';
+      // v2.162.0: the pair carries the direction and the number on both phones; the confirmer's Review is
+      // where a backwards proposal is caught the second time.
+      var cap = st === 'wait' ? 'Sent to ' + esc(o) : esc(o) + ' sent a proposal';
       var kd = exKindDur(p.category, p.duration ? formatDuration(p.duration) : '');
-      var h = '<div class="exs-cap">' + cap + '</div>';
+      var h = exPairBlock({ dir: p.myDirection, other: o, value: Number(p.value) || 0 }) + exPairRule();
+      h += '<div class="exs-cap">' + cap + '</div>';
       h += '<div class="exs-t" style="margin-top:2px">' + esc(p.task) + '</div>';
       if (kd) h += '<div class="exs-lab" style="margin-top:4px">' + esc(kd) + '</div>';
       if (p.breakdown) h += exBreakdownHTML(p.breakdown, p.value);
-      h += '<div style="height:24px"></div>';
-      h += '<div class="exs-lab">' + giver + '</div>';
-      h += '<div class="exs-disp">' + (Number(p.value) || 0).toLocaleString() + exMarkSVG(16) + '</div>';
       h += '<div style="height:28px"></div>';
       if (st === 'review') {
         h += '<button class="btn btn-primary" id="btn-session-accept" style="width:100%;" onclick="App.sessionConfirm()">Confirm</button>';
         h += '<button class="exs-quiet" onclick="App.exRVDecline()">This doesn\'t look right</button>';
         h += exCancelHTML();
       } else {
-        h += '<div class="exs-wait" style="justify-content:flex-start"><i></i><span>Waiting for ' + esc(o) + ' to confirm</span></div>';
+        h += '<div class="exs-wait"><i></i><span>Waiting for ' + esc(o) + ' to confirm</span></div>';
         h += '<div class="exs-grow"></div>';
       }
       host.innerHTML = h;
@@ -13678,7 +13779,7 @@ function init() {
         var live = !!fn;
         return '<button class="exs-row' + (live ? '' : ' off') + '"' + (live ? ' onclick="' + fn + '"' : ' tabindex="-1"') + '><div class="exs-rowmain"><div class="exs-body">' + t + '</div><div class="exs-cap">' + sub + '</div></div>' + (live ? '<svg class="exs-chev" width="18" height="18"><use href="#icon-chevron-right"/></svg>' : '') + '</button>';
       };
-      html += '<div class="exs-cap">' + exDirCaption(other) + '</div><div class="exs-t">What was provided?</div>';
+      html += exPairBlock({ dir: _exBeat.dir, other: other, value: '' }) + exPairRule() + '<div class="exs-t">What was provided?</div>';
       html += '<div style="height:14px"></div>';
       if (_exBeat.dir === 'provided') html += door('Services you offer', svcN ? svcN + ' listed' : 'None yet', svcN ? "App.exBeatDoor('services')" : null);
       html += door('Past exchanges', pastN ? pastN + ' on your chain' : 'None yet', pastN ? "App.exBeatDoor('past')" : null);
@@ -13688,7 +13789,7 @@ function init() {
       _exBeat.view = 'list'; _exBeat.listKind = listKind;
       var items = listKind === 'services' ? pkList().map(function(pk) { return { _pkg: pk, description: pk.name, value: pkTotal(pk) }; }).concat(exServices()) : exOwnActs(_exBeat.dir); // v2.120.0: packages first
       _exBeat.list = items;
-      html += '<div class="exs-cap">' + exDirCaption(other) + '</div><div class="exs-t">' + (listKind === 'services' ? 'Services you offer' : 'Past exchanges') + '</div>';
+      html += exPairBlock({ dir: _exBeat.dir, other: other, value: '' }) + exPairRule() + '<div class="exs-t">' + (listKind === 'services' ? 'Services you offer' : 'Past exchanges') + '</div>';
       html += '<div style="height:12px"></div>';
       if (items.length >= 8) html += '<div class="exs-fl" style="margin-bottom:10px"><input class="exs-box-in" id="ex-list-q" placeholder="Search" value="' + esc(_exBeat.q || '') + '" oninput="App.exListFilter(this.value)"></div>';
       html += '<div id="ex-list-rows">' + exListRowsHTML(listKind, items, _exBeat.q || '') + '</div>';
@@ -13696,12 +13797,12 @@ function init() {
     } else if (n === 'qty') {
       _exBeat.view = 'qty';
       var qi = _exBeat.qtyItem, qw = exQtyWords(qi);
-      html += '<div class="exs-cap">' + exDirCaption(other) + '</div>';
+      html += exPairBlock({ dir: _exBeat.dir, other: other, value: '' }) + exPairRule();
       html += '<div class="exs-t" style="margin-top:2px">' + esc(qi.description || '') + '</div>';
       html += '<div class="exs-lab" style="margin-top:4px">' + mcFmt(Number(qi.value) || 0) + ' per ' + esc(qi.price === 'time' ? (qi.unit || 'hour') : (qi.unit || 'unit')) + '</div>';
       html += '<div style="height:20px"></div>';
       html += '<div class="exs-fl"><label for="ex-qty">How many ' + esc(qw) + '</label><input class="exs-box-in" type="number" inputmode="decimal" step="any" min="0" id="ex-qty" value="' + esc(String(_exBeat.qty || '')) + '" oninput="App.exQtyInput(this.value)"></div>';
-      html += '<div class="exs-lab">' + exGiverLabel(other) + '</div>';
+      html += '<div class="exs-lab">' + exPayLabel() + '</div>';
       html += '<div class="exs-disp" id="ex-qty-tot">0' + exMarkSVG(16) + '</div>';
       html += '<div style="height:24px"></div>';
       html += '<button class="btn btn-primary" style="width:100%;" onclick="App.exQtyDone()">Continue</button>';
@@ -13709,15 +13810,12 @@ function init() {
     } else if (n === 'item') {
       _exBeat.view = 'item';
       var dateLine = (_exBeat.picked && _exBeat.picked.kindOf === 'past' && _exBeat.picked.ts) ? exFmtDate(_exBeat.picked.ts) : '';
-      html += '<div class="exs-cap">' + exDirCaption(other) + '</div>';
+      html += exPairBlock({ dir: _exBeat.dir, other: other, value: Number(_exBeat.value) || 0 }) + exPairRule();
       html += '<div class="exs-t" style="margin-top:2px">' + esc(_exBeat.task) + '</div>';
       var kd = exKindDur(_exBeat.kind, _exBeat.dur);
       if (kd) html += '<div class="exs-lab" style="margin-top:4px">' + esc(kd) + '</div>';
       if (dateLine) html += '<div class="exs-cap" style="margin-top:2px">Last done ' + esc(dateLine) + '</div>';
       if (_exBeat.breakdown) html += exBreakdownHTML(_exBeat.breakdown, _exBeat.value);
-      html += '<div style="height:24px"></div>';
-      html += '<div class="exs-lab">' + exGiverLabel(other) + '</div>';
-      html += '<div class="exs-disp">' + (Number(_exBeat.value) || 0).toLocaleString() + exMarkSVG(16) + '</div>';
       html += '<input type="hidden" id="ex-desc" value="' + esc(_exBeat.task) + '"><input type="hidden" id="ex-value" value="' + esc(String(Number(_exBeat.value) || 0)) + '">';
       html += '<div style="height:28px"></div>';
       html += '<button class="btn btn-primary" id="ex-beat-send" style="width:100%;" onclick="App.exBeatSend()">' + (exOffActive ? 'Make the code' : 'Send proposal') + '</button>';
@@ -13727,13 +13825,13 @@ function init() {
       _exBeat.view = 'form';
       // Option A (ruled): no live sentence; left-aligned; caption with a
       // small Switch; kind and duration as two boxes.
-      html += '<div class="exs-caprow"><span class="exs-cap">' + exDirCaption(other) + '</span><button class="exs-switch" onclick="App.exBeatSwitch()">Switch</button></div>';
+      html += exPairBlock({ dir: _exBeat.dir, other: other, value: _exBeat.value, sw: 'App.exBeatSwitch()' }) + exPairRule();
       html += '<div class="exs-t">What was provided?</div>';
       html += '<div style="height:14px"></div>';
       html += '<div class="exs-fl"><label for="ex-desc">Description</label><input class="exs-box-in" id="ex-desc" value="' + esc(_exBeat.task) + '" oninput="App.exBeatField(\'task\', this.value)"></div>';
       html += '<div class="exs-fl2"><div class="exs-fl"><label for="ex-kind">Kind of work</label><input class="exs-box-in" id="ex-kind" value="' + esc(_exBeat.kind) + '" oninput="App.exBeatField(\'kind\', this.value)"></div>'
         + '<div class="exs-fl"><label for="ex-dur">How long</label><input class="exs-box-in" id="ex-dur" placeholder="2 hours" value="' + esc(_exBeat.dur) + '" oninput="App.exBeatField(\'dur\', this.value)"></div></div>';
-      html += '<div class="exs-fl"><label for="ex-value">' + exGiverLabel(other) + '</label><div class="exs-bigrow"><input class="exs-box-in big" type="number" id="ex-value" inputmode="decimal" step="any" min="0" placeholder="0" value="' + esc(String(_exBeat.value)) + '" style="width:calc(' + Math.max(2, String(_exBeat.value).length + 1) + 'ch + 26px)" oninput="App.exBeatField(\'value\', this.value); this.style.width = \'calc(\' + Math.max(2, this.value.length + 1) + \'ch + 26px)\';">' + exMarkSVG(18) + '</div></div>';
+      html += '<div class="exs-fl"><label for="ex-value">' + exPayLabel() + '</label><div class="exs-bigrow"><input class="exs-box-in big" type="number" id="ex-value" inputmode="decimal" step="any" min="0" placeholder="0" value="' + esc(String(_exBeat.value)) + '" style="width:calc(' + Math.max(2, String(_exBeat.value).length + 1) + 'ch + 26px)" oninput="App.exBeatField(\'value\', this.value); this.style.width = \'calc(\' + Math.max(2, this.value.length + 1) + \'ch + 26px)\';">' + exMarkSVG(18) + '</div></div>';
       // Reserved: "From your declaration" (chevron, opens a picker). Built
       // switched off until the attached-declarations walk and the
       // Component 1 fingerprint spec.
@@ -13849,6 +13947,7 @@ function init() {
   }
   function exBeatField(k, v) {
     _exBeat[k] = v;
+    if (k === 'value') exPairLive(document.getElementById('ex-beats'), _exBeat.dir, exPartnerName(), v);
     var sv = document.getElementById('ex-beat-save'); if (sv) sv.style.display = exBeatChanged() ? 'inline-flex' : 'none';
   }
   // Legacy one-line meta (services saved before v2.69.0), split at the
