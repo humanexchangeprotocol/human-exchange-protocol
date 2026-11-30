@@ -3127,7 +3127,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // record is not final. No pill: there is no action yet (the one-scan wrap-up is a later build); the
   // line opens the record (one) or the history (several). Dim text, never red (rule 8: red never touches
   // a record or a person).
-  function waitingActs() { return exActs().filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r); }); }
+  // v2.173.0 (Michael, Nov 30): a person can take an unfinished exchange off their list when they know
+  // it will never be finished, so Home is not a standing list of things they will not act on. The record
+  // itself stays where it is, in the signed chain and in the full history, still not final and still
+  // counting for nothing: taking it out of the chain would break the chain, and the other phone may hold
+  // its half. Kept on this device only (settings), keyed by the act hash.
+  function waitingAside(r) { var a = state.settings && state.settings.waitingAside; return !!(a && r && r.actHash && a[r.actHash]); }
+  function waitingActs() { return exActs().filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r) && !waitingAside(x.r); }); }
+  function exWaitingAside(i, on) {
+    var x = exActs()[i]; if (!x || !x.r.actHash) return;
+    if (!state.settings.waitingAside) state.settings.waitingAside = {};
+    if (on) state.settings.waitingAside[x.r.actHash] = Date.now(); else delete state.settings.waitingAside[x.r.actHash];
+    save();
+    rsClose(); exListRefresh(); try { refreshHome(); } catch (_) {}
+    toast(on ? 'Removed from your list. It stays in your history.' : 'Back on your list');
+  }
   function renderHomeWaitingLine() {
     var existing = document.getElementById('home-waiting-line');
     if (existing) existing.remove();
@@ -17333,7 +17347,7 @@ function init() {
   }
   function exFiltered() {
     var L = exActs();
-    if (_exF.dir === 'waiting') L = L.filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r); }); // v2.172.0
+    if (_exF.dir === 'waiting') L = L.filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r) && !waitingAside(x.r); }); // v2.172.0
     else if (_exF.dir !== 'all') L = L.filter(function(x) { return x.r.energyState === _exF.dir; });
     if (_exF.kind === '__pk') L = L.filter(function(x) { return exHasPackage(x.r); });
     else if (_exF.kind) L = L.filter(function(x) { return exKindKey(x.r.category) === _exF.kind; });
@@ -17369,7 +17383,7 @@ function init() {
       var name = state.settings.hideNames ? '' : (r.counterpartyName || '');
       var ds = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), ts = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
       var cap = (name ? esc(name) + ' \u00b7 ' : '') + ds + ' \u00b7 ' + ts + (r.duration ? ' \u00b7 ' + formatDuration(r.duration) : '');
-      if (!HCP.isFinal(r)) cap += ' \u00b7 <span style="color:var(--text-faint)">Not final yet</span>'; // v2.151.0: hop close
+      if (!HCP.isFinal(r)) cap += ' \u00b7 <span style="color:var(--text-faint)">' + (waitingAside(r) ? 'Not final, removed from your list' : 'Not final yet') + '</span>'; // v2.151.0: hop close
       var col = r.energyState === 'provided' ? 'var(--accent)' : 'var(--amber)';
       h += '<button class="exs-row" onclick="App.exDetailOpen(' + x.i + ')"><div class="exs-rowmain"><div class="exs-body" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(desc) + '</div><div class="exs-cap">' + cap + '</div></div>';
       h += '<span class="exs-rowval" style="color:' + col + '">' + mcFmt(r.value) + exMarkSVG(14) + '</span><svg class="exs-chev" width="18" height="18"><use href="#icon-chevron-right"/></svg></button>';
@@ -17443,6 +17457,8 @@ function init() {
       h += '<div class="exs-cap mc-group">Finish it</div>';
       h += '<p class="exs-body" style="margin:0 0 12px">Get together with ' + esc(fn) + ', or on a call. Tap the button to get a code, ' + (name ? esc(fn) + ' taps' : 'they tap') + ' Exchange, then Join, and types it. Once you both confirm the mark, this exchange finishes by itself. Nothing is proposed again.</p>';
       h += '<button class="btn btn-primary" style="width:100%" onclick="App.exFinishStart()">Finish it with ' + esc(fn) + '</button>';
+      if (waitingAside(r)) h += '<p class="exs-cap" style="margin:14px 0 0">You removed this from your list. It stays in your history, not final, and counts for nothing.</p><div class="exs-cancelrow" style="padding-top:0"><button class="exs-cancel" onclick="App.exWaitingAside(' + i + ', false)">Put it back on my list</button></div>';
+      else h += '<p class="exs-cap" style="margin:14px 0 0">If this will never be finished, you can take it off your list. It stays in your history, not final, and counts for nothing.</p><div class="exs-cancelrow" style="padding-top:0"><button class="exs-cancel" onclick="App.exWaitingAside(' + i + ', true)">Remove from my list</button></div>';
     }
     var sh = rsShow(h, 'exdetail');
     if (rcp && rcp.sig) {
@@ -17862,7 +17878,7 @@ function init() {
   return {
     exNoSpaceInfo, storeProbe: function() { return Store.probe(); }, storeGet: function(k) { return Store.get(k); }, storeInfo: function() { return Store.info(); }, storeDurable: function() { return Store.durable(); },
     init, setupStep, completeSetup: completeSetupWrapped, goToInstallOrPin,
-    switchTab, histFilter, rsClose, exWaitingOpen, exFinishStart, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
+    switchTab, histFilter, rsClose, exWaitingOpen, exFinishStart, exWaitingAside, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
     capturePhoto, uploadPhoto, handlePhotoFile, submitDeclarations, skipDeclarations, rangeUpdate, submitRange, skipRange, rangeNav, toggleValTag,
     setupToggleLocation, setupToggleMotion, submitSensors,
     addSkill, removeSkill, addEdu, removeEdu, dcDrag, toggleSkillPicker,
