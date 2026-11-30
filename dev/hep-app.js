@@ -1770,7 +1770,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (!ex.length) return { list: [], span: 1 };
     var t0 = new Date(ex[0].timestamp).getTime();
     var list = ex.map(function(r) {
-      return { t: (new Date(r.timestamp).getTime() - t0) / 86400000, dir: r.energyState === 'provided' ? 'p' : 'r', v: Number(r.value) || 0, person: r.counterparty || '?', city: (r.city || '').trim().toLowerCase(), st: (r.state || '').trim().toLowerCase(), rb: (typeof r.reachBand === 'number' && r.reachBand >= 0 && r.reachBand <= 4) ? r.reachBand : mcReachBand(r.geo, r.counterpartyGeo), copy: r.type === HCP.RECORD_TYPE_REPAIR };
+      return { t: (new Date(r.timestamp).getTime() - t0) / 86400000, dir: r.energyState === 'provided' ? 'p' : 'r', v: Number(r.value) || 0, person: r.counterparty || '?', city: (r.city || '').trim().toLowerCase(), st: (r.state || '').trim().toLowerCase(), rb: mcReachBand(r.geo, r.counterpartyGeo), km: mcReachKm(r.geo, r.counterpartyGeo), copy: r.type === HCP.RECORD_TYPE_REPAIR };
     });
     var span = Math.max(1, (Date.now() - t0) / 86400000);
     return { list: list, span: span };
@@ -1972,11 +1972,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       return h + '</svg>';
     }
     if (t === 'reach') {
-      var cx = 170, cy = 120, radii = [18, 40, 64, 88, 110], names = ['nearby', 'region', 'country', 'continent', 'world'];
+      var cx = 170, cy = 120, radii = [18, 40, 64, 88, 110], names = [0, 1, 2, 3, 4].map(function(i) { return mcReachWords(i, true); });
       var counts = s === 1 ? [4, 2, 0, 0, 0] : s === 2 ? [7, 4, 2, 0, 0] : [9, 6, 3, 2, 1];
       h = '<svg viewBox="0 0 340 270">';
       radii.forEach(function(rr, n) { h += '<circle cx="' + cx + '" cy="' + cy + '" r="' + rr + '" fill="none" stroke="' + LR_LINE + '" stroke-width="1.5"/>'; });
-      h += lrT(cx, 248, 'Rings from the centre: nearby, your region,', { a: 'middle' }) + lrT(cx, 264, 'your country, your continent, the world', { a: 'middle' });
+      h += lrT(cx, 248, 'Rings from the centre are distances:', { a: 'middle' }) + lrT(cx, 264, [0, 1, 2, 3].map(function(i) { return mcReachWords(i, true); }).join(', ') + ', farther', { a: 'middle' });
       h += '<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="var(--text)"/>';
       var rr3 = lrRand(5);
       counts.forEach(function(c, n) { var inner = n ? radii[n - 1] : 0; for (var q = 0; q < c; q++) { var ang = rr3() * Math.PI * 2, rad = inner + 5 + rr3() * (radii[n] - inner - 8); h += '<circle cx="' + (cx + rad * Math.cos(ang)).toFixed(1) + '" cy="' + (cy + rad * Math.sin(ang)).toFixed(1) + '" r="4" fill="' + LR_BLUE + '"/>'; } });
@@ -2128,20 +2128,38 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // (record.geo) and the other phone's, which arrived sealed (record.counterpartyGeo). The band is worked out
   // here from the two, for display only: straight-line distance, the spec's five bands. Nothing is written to
   // the record and nothing leaves the phone.
-  function mcReachBand(a, b) {
+  // v2.165.0 (Michael, Nov 30): the rings are distances and say so. Ireland from Vermont sat in a ring called
+  // "continent"; a distance cannot know an ocean or a border. Rings in miles: 25, 250, 1,000, 2,500, farther
+  // (shown as 40, 400, 1,600, 4,000 km where the phone's region uses kilometres). "It's not about having some
+  // specific thing, but the scope of your group."
+  var MC_REACH_MI = [25, 250, 1000, 2500], MC_REACH_KM = [40, 400, 1600, 4000];
+  function mcReachUsesMiles() { try { var l = (navigator.language || '').toUpperCase(); var m = l.match(/[-_]([A-Z]{2})\b/); return !!m && ['US', 'GB', 'LR', 'MM'].indexOf(m[1]) >= 0; } catch (_) { return false; } }
+  function mcReachKm(a, b) {
     try {
       if (typeof a === 'string') a = JSON.parse(a); if (typeof b === 'string') b = JSON.parse(b);
       if (!a || !b || typeof a.lat !== 'number' || typeof a.lng !== 'number' || typeof b.lat !== 'number' || typeof b.lng !== 'number') return null;
       if (!isFinite(a.lat) || !isFinite(a.lng) || !isFinite(b.lat) || !isFinite(b.lng)) return null;
       var k = Math.PI / 180, dla = (b.lat - a.lat) * k, dlo = (b.lng - a.lng) * k;
       var h = Math.sin(dla / 2) * Math.sin(dla / 2) + Math.cos(a.lat * k) * Math.cos(b.lat * k) * Math.sin(dlo / 2) * Math.sin(dlo / 2);
-      var km = 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
-      return km < 25 ? 0 : km < 300 ? 1 : km < 1500 ? 2 : km < 5000 ? 3 : 4;
+      return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
     } catch (_) { return null; }
+  }
+  function mcReachBandOfKm(km) { if (km === null) return null; var mi = km / 1.609344; return mi < 25 ? 0 : mi < 250 ? 1 : mi < 1000 ? 2 : mi < 2500 ? 3 : 4; }
+  function mcReachBand(a, b) { return mcReachBandOfKm(mcReachKm(a, b)); }
+  // "within 25 miles" ... "farther than 2,500 miles"; short form for the ring labels.
+  function mcReachWords(i, short) {
+    var mi = mcReachUsesMiles(), T = mi ? MC_REACH_MI : MC_REACH_KM, u = mi ? (short ? ' mi' : ' miles') : ' km';
+    if (i < 4) return (short ? '' : 'within ') + T[i].toLocaleString() + u;
+    return short ? 'farther' : 'farther than ' + T[3].toLocaleString() + u;
+  }
+  function mcReachAbout(km) {
+    var mi = mcReachUsesMiles(), v = mi ? km / 1.609344 : km, u = mi ? ' miles' : ' km';
+    if (v < 10) return 'under 10' + u;
+    return 'about ' + (Math.round(v / 10) * 10).toLocaleString() + u;
   }
   function mcDrawReach() {
     var A = mcActs(), svg = document.getElementById('mc-r-svg'); svg.innerHTML = '';
-    var cx = 170, cy = 150, R = [28, 56, 85, 114, 142], LAB = ['nearby', 'region', 'country', 'continent', 'world'];
+    var cx = 170, cy = 150, R = [28, 56, 85, 114, 142], LAB = [0, 1, 2, 3, 4].map(function(i) { return mcReachWords(i, true); });
     R.slice().reverse().forEach(function(r) { svg.appendChild(mcEl('circle', { cx: cx, cy: cy, r: r, fill: 'none', stroke: 'var(--border)' })); });
     R.forEach(function(r, i) { mcText(svg, cx + 4, cy - r + 12, LAB[i]); });
     var cc = {}, sc = {};
@@ -2165,15 +2183,24 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       svg.appendChild(mcEl('circle', { cx: (cx + Math.cos(a) * d).toFixed(1), cy: (cy + Math.sin(a) * d).toFixed(1), r: 2.4, fill: 'var(--accent)', 'fill-opacity': '.7' }));
     });
     svg.appendChild(mcEl('circle', { cx: cx, cy: cy, r: 3, fill: 'var(--text)' }));
-    var W = ['nearby', 'in your region', 'across your country', 'across your continent', 'across the world'];
+    var W = [0, 1, 2, 3, 4].map(function(i) { return mcReachWords(i, false); });
+    var farKm = null; A.list.forEach(function(e) { if (typeof e.km === 'number' && (farKm === null || e.km > farKm)) farKm = e.km; });
     var placed = counts.reduce(function(a, b) { return a + b; }, 0), sent;
     if (!placed) sent = 'None of your exchanges carry a distance yet, so there is nothing to draw.';
     else {
       var most = counts.indexOf(Math.max.apply(null, counts)), far = 0;
       for (var k = 4; k >= 0; k--) { if (counts[k]) { far = k; break; } }
-      sent = 'Most of the people you exchange with are ' + W[most] + '.' + (far > most ? ' The farthest was ' + W[far] + '.' : '');
+      sent = 'Most of the people you exchange with are ' + W[most] + ' of you.' + (farKm !== null && far > most ? ' The farthest was ' + mcReachAbout(farKm) + ' away.' : (far > most ? ' The farthest was ' + W[far] + '.' : ''));
     }
     document.getElementById('mc-r-sentence').textContent = sent;
+    // The same picture as a list: how many exchanges in each ring.
+    var ls = document.getElementById('mc-r-list');
+    if (!ls) { ls = document.createElement('div'); ls.id = 'mc-r-list'; ls.style.cssText = 'margin:8px 0 6px'; var se = document.getElementById('mc-r-sentence'); se.parentNode.insertBefore(ls, se.nextSibling); }
+    var lh = '';
+    var mi_ = mcReachUsesMiles(), T_ = mi_ ? MC_REACH_MI : MC_REACH_KM, u_ = mi_ ? ' miles' : ' km';
+    var RNG = ['Under ' + T_[0] + u_, T_[0] + ' to ' + T_[1] + u_, T_[1] + ' to ' + T_[2].toLocaleString() + u_, T_[2].toLocaleString() + ' to ' + T_[3].toLocaleString() + u_, 'Over ' + T_[3].toLocaleString() + u_]; // each ring is a band, so the list says the band
+    if (placed) counts.forEach(function(c, i) { var w = RNG[i]; lh += '<div style="display:flex; justify-content:space-between; padding:6px 2px; border-bottom:1px solid var(--border);"><span class="exs-lab"' + (c ? '' : ' style="color:var(--text-faint)"') + '>' + w.charAt(0).toUpperCase() + w.slice(1) + '</span><span class="exs-lab" style="font-weight:600;' + (c ? ' color:var(--text)' : ' color:var(--text-faint)') + '">' + c + '</span></div>'; });
+    ls.innerHTML = lh;
     var notes = [];
     if (olderFar) notes.push(olderFar + (olderFar === 1 ? ' older exchange was' : ' older exchanges were') + ' farther than your state; how far was not recorded.');
     if (unplaced) notes.push(unplaced + (unplaced === 1 ? ' exchange carries' : ' exchanges carry') + ' no distance and ' + (unplaced === 1 ? 'is' : 'are') + ' not drawn.');

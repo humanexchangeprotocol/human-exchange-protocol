@@ -411,7 +411,7 @@
    "steps": [
     {
      "title": "Rings of distance",
-     "body": "Reach shows how far away the people you exchanged with were, at the time. The rings run from nearby, to your region, your country, your continent, and the world.",
+     "body": "Reach shows how far away the people you exchanged with were, at the time. The rings are distances: within 25 miles, 250, 1,000, 2,500, and farther. They show the scope of your group, not borders.",
      "fig": {
       "t": "reach",
       "s": 1
