@@ -418,8 +418,8 @@
      }
     },
     {
-     "title": "Distance, never a place",
-     "body": "Only a rough distance is kept for each exchange, never a location. There is no map and no direction.",
+     "title": "Distance, not a map",
+     "body": "The rings show distance only. There is no map and no direction. For each exchange your phone keeps its own position and the other phone's, and theirs keeps yours. No server sees either.",
      "fig": {
       "t": "reach",
       "s": 2
