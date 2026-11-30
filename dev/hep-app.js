@@ -11233,21 +11233,82 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     if (isStandalone) return 'installed';
     if (/iPad|iPhone|iPod/.test(ua) && !window.MSStream) return 'ios';
+    // An iPad reports itself as a Mac; a Mac with a touch screen is an iPad.
+    if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return 'ios';
     if (/Android/.test(ua)) return 'android';
     return 'desktop';
   }
 
-  // Populates the install-first instructions block based on the user's platform.
+  // On an iPhone or iPad: is this Safari, or a browser we can name that is not?
+  // Returns '' for Safari (or anything that looks exactly like it), else a name.
+  function iosOtherBrowserName() {
+    const ua = navigator.userAgent;
+    if (/FBAN|FBAV|FB_IAB/.test(ua)) return 'Facebook';
+    if (/Instagram/.test(ua)) return 'Instagram';
+    if (/LinkedInApp/.test(ua)) return 'LinkedIn';
+    if (/DuckDuckGo/i.test(ua)) return 'DuckDuckGo';
+    if (/CriOS/.test(ua)) return 'Chrome';
+    if (/FxiOS/.test(ua)) return 'Firefox';
+    if (/EdgiOS/.test(ua)) return 'Edge';
+    if (/OPiOS|OPT\//.test(ua)) return 'Opera';
+    return '';
+  }
+
+  // The address of this app with nothing else on it (no invite, no query).
+  function plainAppAddress() { return location.origin + location.pathname; }
+
+  function copyAppAddress(btn) {
+    const a = plainAppAddress();
+    const done = () => { if (btn) btn.textContent = 'Link copied'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(a).then(done, () => { window.prompt('Copy this link', a); });
+    } else { window.prompt('Copy this link', a); }
+  }
+
+  // Populates the install-first step for this device. The words mirror the
+  // website's install page (install.php), so a person sees the same steps on
+  // both. On an iPhone or iPad the step has no way past it: a chain made in
+  // the browser tab is not in the installed icon (ruled Nov 30, 2026).
   function renderInstallInstructions() {
     const el = document.getElementById('install-instructions');
     if (!el) return;
     const platform = detectInstallPlatform();
+    const title = document.getElementById('install-first-title');
+    const why = document.getElementById('install-first-why');
+    const skip = document.getElementById('install-first-skip');
+    const imp = document.getElementById('install-first-import');
+    const ol = (items) => '<ol style="margin:0 0 0 20px; padding:0;">' + items.map(i => '<li style="margin-bottom:8px;">' + i + '</li>').join('') + '</ol>';
     if (platform === 'ios') {
-      el.innerHTML = '<strong>iPhone or iPad:</strong> Tap the <strong>Share</strong> button at the bottom of your screen, then tap <strong>"Add to Home Screen."</strong> Once installed, open HEP from your home screen and start setup there.';
+      const other = iosOtherBrowserName();
+      if (title) title.textContent = other ? 'First, open this in Safari' : 'Save HEP to your Home Screen first';
+      if (why) why.textContent = 'Your record is kept only on this device, inside the HEP icon. A record started here in the browser would not be in the icon. So save HEP first, then open it from the icon and start there.';
+      if (skip) skip.style.display = 'none';
+      if (imp) imp.style.display = 'none';
+      if (other) {
+        el.innerHTML = '<p style="margin:0 0 12px 0;">You are in ' + other + '. On an iPhone or iPad, HEP is saved from Safari.</p>' +
+          '<a class="btn" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
+          '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:8px;" onclick="App.copyAppAddress(this)">Copy link</button>' +
+          '<p style="margin:8px 0 0 0; color:var(--text-dim);">If the button does nothing, tap Copy link and paste it in Safari.</p>';
+      } else {
+        el.innerHTML = ol([
+          'Tap the <strong>Share</strong> button (the square with an arrow pointing up).',
+          'Scroll down and tap <strong>Add to Home Screen</strong>. If you see a switch called "Open as Web App", leave it on.',
+          'Tap <strong>Add</strong>.',
+          'Close Safari. Open HEP from the new icon on your Home Screen, and start there.'
+        ]) + '<p style="margin:8px 0 0 0; color:var(--text-dim);">No "Add to Home Screen" in the list? Then this is not Safari. Copy the link, open Safari, and paste it there.</p>' +
+          '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:4px;" onclick="App.copyAppAddress(this)">Copy link</button>';
+      }
     } else if (platform === 'android') {
-      el.innerHTML = '<strong>Android:</strong> Open your browser menu (the three dots), then tap <strong>"Install app"</strong> or <strong>"Add to Home screen."</strong> Once installed, open HEP from your home screen and start setup there.';
+      el.innerHTML = ol([
+        'Tap the three dots at the top of your browser.',
+        'Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.',
+        'Open HEP from its icon, and start there.'
+      ]);
     } else {
-      el.innerHTML = '<strong>Desktop:</strong> Look for an install icon in your address bar, or open your browser menu and find <strong>"Install Human Exchange Protocol."</strong> If your browser does not offer install, you can continue in the browser instead.';
+      el.innerHTML = ol([
+        'Click the install icon in the address bar, or open the browser menu and choose <strong>Install</strong>. In Safari on a Mac, click <strong>File</strong>, then <strong>Add to Dock</strong>.',
+        'Open HEP from its own icon, and start there.'
+      ]) + '<p style="margin:8px 0 0 0; color:var(--text-dim);">If your browser does not offer this, you can continue in the browser instead.</p>';
     }
   }
 
@@ -11259,7 +11320,9 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // exchange, not before.
     if (inviteOnboardingActive()) { setupStep('pin'); return; }
     const platform = detectInstallPlatform();
-    if (platform === 'installed' || localStorage.getItem('hcp_dev_skip_install')) {
+    // On an iPhone or iPad an earlier "continue in browser" choice no longer
+    // opens the way: the tab does not create a chain (ruled Nov 30, 2026).
+    if (platform === 'installed' || (platform !== 'ios' && localStorage.getItem('hcp_dev_skip_install'))) {
       setupStep('pin');
     } else {
       document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
@@ -11270,12 +11333,9 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   function skipInstallFirst() {
     // iPhone/iPad: the browser and the installed app are separate storage
-    // boxes. Anything created here does not carry over on install. Warn
-    // plainly before letting an iOS user proceed in the browser.
-    if (detectInstallPlatform() === 'ios') {
-      var ok = window.confirm('On iPhone, anything you create in the browser stays in the browser. When you install HEP later, you will start fresh unless you export a backup first. Continue in the browser only if you are just looking.');
-      if (!ok) return;
-    }
+    // boxes, so there is no continuing in the browser there. The button is
+    // hidden on those devices; this guard is for anything that calls it anyway.
+    if (detectInstallPlatform() === 'ios') return;
     localStorage.setItem('hcp_dev_skip_install', '1');
     setupStep('pin');
   }
@@ -17916,7 +17976,7 @@ function init() {
     toggleOperatorSurface, openAddWitnessModal, verifyAndAddWitness, confirmRemoveWitness,
     exportBackup: bkOpenHome, recOpen, recOpenHome, recSyncHome, recBackupInline, bkSavedSheet, recClose, recDev, recBkOpen, bkOpenHome, recBackup, faqOpen, importBackup: importBackupAction, handleImportFile, openBackupInfo, closeBackupInfo, closeImportSheet, importChooseFile, importBackUpFirst,
     changePIN, installFromSettings, forceUpdate, dismissUpdateBanner, deleteChain, closeModal,
-    installApp, dismissInstall, skipInstallFirst,
+    installApp, dismissInstall, skipInstallFirst, copyAppAddress,
   };
 })();
 

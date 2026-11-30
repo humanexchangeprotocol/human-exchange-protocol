@@ -1360,11 +1360,11 @@ button.exs-stack.single { cursor: pointer; }
 
   <!-- INSTALL FIRST (any installable platform) -->
   <div id="setup-install-first" class="step">
-    <p style="color:var(--accent); font-weight:500; font-size:18px; margin-bottom:16px;">Install to your home screen</p>
-    <p>Your chain lives on this device. Adding HEP to your home screen gives it a stable place to live: faster to open, available offline, and your chain stays put if you ever clear your browser data.</p>
+    <p id="install-first-title" style="color:var(--accent); font-weight:500; font-size:18px; margin-bottom:16px;">Install to your home screen</p>
+    <p id="install-first-why">Your chain lives on this device. Adding HEP to your home screen gives it a stable place to live: faster to open, available offline, and your chain stays put if you ever clear your browser data.</p>
     <div id="install-instructions" style="background:var(--bg-raised); padding:14px; border-radius:var(--radius); border:1px solid var(--border); margin-top:12px; line-height:1.6;"></div>
-    <button class="btn btn-secondary" onclick="App.skipInstallFirst()" style="margin-top:20px;">Continue in browser anyway</button>
-    <div style="margin-top:16px; text-align:center;"><button class="btn" style="background:none; color:var(--accent); font-size: var(--fs-label); text-decoration:underline;" onclick="App.importBackup()">Recovering a previous chain? Import here</button></div>
+    <button id="install-first-skip" class="btn btn-secondary" onclick="App.skipInstallFirst()" style="margin-top:20px;">Continue in browser anyway</button>
+    <div id="install-first-import" style="margin-top:16px; text-align:center;"><button class="btn" style="background:none; color:var(--accent); font-size: var(--fs-label); text-decoration:underline;" onclick="App.importBackup()">Recovering a previous chain? Import here</button></div>
   </div>
 
   <!-- PIN -->
