@@ -2005,7 +2005,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // v2.129.0: produced and received as two rising step lines; the gap between them shaded by side (rule 16).
   function mcDrawRise() {
     var A = mcActs(), SPAN = A.span, X0 = 14, X1 = 262, YB = 166, YT = 14;
-    var w = document.getElementById('mc-r-svg'); w.innerHTML = '';
+    var w = document.getElementById('mc-rise-svg'); w.innerHTML = ''; // v2.163.2: was 'mc-r-svg', the Reach picture's id, so since v2.129.0 Reach drew into this hidden chart and its own stayed empty
     w.appendChild(mcEl('line', { x1: X0, y1: YB, x2: X1, y2: YB, stroke: 'var(--text-faint)', 'stroke-width': '.8' }));
     mcText(w, X0, 190, 'first exchange'); mcText(w, X1, 190, 'today', 'end');
     if (!A.list.length) { mcText(w, X0, 90, 'Your lines start with your first exchange.'); return; }
