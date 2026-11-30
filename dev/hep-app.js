@@ -3625,6 +3625,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     return !!(sessionPartner && sessionCode && !_sessionWritten && !_exEndedBy);
   }
   function closeExchange() {
+    if (_gx) { gxCancel(); return; }
     if (exPipeOpen()) { exShowEndedLocal('cancelled'); return; }
     var wasDone = _sessionWritten || (state.doneSummary && state.doneSummary.length > 0);
     // Invite pipeline: backing out of a pipe-born connection marks the
@@ -4415,6 +4416,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function sessionViolation(reason, msg) {
+    if (_gx && _gx.writing) { console.error('[room] ' + reason + ': nothing recorded for this person'); _gx.writing.why = 'the proposal came back changed; nothing was recorded'; return; } // v2.168.0: one person's failure does not end the room
     console.error('[state-machine] VIOLATION: ' + reason + ' -- dropping session');
     // Layer 4: Record failure against current server
     var url = getSessionWitnessUrl() || getWitnessUrl();
@@ -5709,6 +5711,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (cpFail) {
       console.log('[countersig] REFUSED (' + role + '): ' + cpFail + '; nothing recorded');
       _sessionWritten = false;
+      if (_gx && _gx.writing) { _gx.writing.why = 'the signatures did not check; nothing was recorded'; return; } // v2.168.0: a room shows it on that person's row
       exShowEnded('unsigned');
       return;
     }
@@ -5905,6 +5908,9 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // v2.155.0 (Michael, Oct 16): with the hop close, the ladder screen shows the steps as they really
     // happen and the wave plays only once this phone's record is Final. Without it (an older partner app),
     // the wave plays as before.
+    // v2.168.0: in a room the starter's records are written one after another; the room's own
+    // list shows each close, and the receipts are sent and awaited there (gxWriteNext).
+    if (_gx && _gx.writing) { gxWrote(_gx.writing, record, closeCtx); return; }
     var played = false;
     if (closeCtx) {
       if (exRVIsShowing()) { try { ldrStart(role); played = true; _exRV.finish = true; } catch(le) { console.log('[ladder] failed:', le.message); } }
@@ -6196,6 +6202,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
         if (!blob || blob === seen) return; seen = blob;
         var o = null; try { o = await HCP.decryptRelayPayload(blob, sessionSharedKey); } catch (_) { return; }
         if (o && o.t === 'close') closeIncoming(o);
+        else if (o && o.t === 'room-out' && _gxJoin) { // v2.168.0: the starter sent the proposal without this person
+          var vo = await HCP.verifySealed(o, sessionPartner.fingerprint, state.fingerprint, sessionSid, sessionPartner.public_key);
+          if (vo.ok) { closeListenStop(); exShowEnded('notincluded'); }
+        }
       } catch (_) {} finally { busy = false; }
     }, CLOSE_POLL_MS);
   }
@@ -6282,6 +6292,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var sub = 'Nothing was recorded.';
     if (_exEndedBy === 'self') { line = 'This is your own chain'; sub = 'A chain cannot exchange with itself, even from another device. Nothing was recorded.'; }
     else if (_exEndedBy === 'unsigned') { line = 'The signatures did not check'; sub = 'The other phone\u2019s signature on these terms was missing or did not match, so nothing was recorded on this phone. Try again, or try again on a different server.'; }
+    else if (_exEndedBy === 'notincluded') line = 'You were not included in this exchange';
     else if (_exEndedByMe) line = 'You cancelled the exchange';
     else line = _exEndedBy === 'disconnected' ? n + ' disconnected from the exchange' : n + ' cancelled the exchange';
     var h = '<div class="exs-settle exs-ended" style="align-items:center; text-align:center">';
@@ -6308,6 +6319,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function cleanupSession() {
+    _gxJoin = null;
     clearTimeout(_exJoinCheck); _exJoinCheck = null;
     try { _exRevealOnce = false; _exWaitT0 = 0; } catch(_) {}
     stopSessionPoll();
@@ -9916,6 +9928,483 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     }, 800);
   }
 
+  // ===== GROUP EXCHANGE (dev v2.168.0; ruled by Michael Nov 30 2026, registry Component 2) =====
+  // One person starts, many join, one proposal goes to everyone, each person signs their own.
+  // It is N separate two-person exchanges: every joiner has its own sealed session (its own
+  // codes, session keys, session id, act hash, countersignature and hop close), exactly as in
+  // a one-to-one exchange. The protocol and the witness are unchanged: the room is the invite
+  // pipe opened uncapped (witness v2.6.0), which hands each joiner a fresh session code pair.
+  // Starter side: this engine keeps one context per joiner and does not use the single-session
+  // variables, except to write a record. Records are written one at a time (gxWriteNext): one
+  // joiner's context is loaded into those variables and the ordinary record writer runs.
+  // Joiner side: the ordinary confirmer flow. In a room the mark is not compared by eye; the
+  // joiner's phone checks instead that the starter's key is the one named in the link or QR
+  // (pf), which never passed through the witness (see gxJoinChecked).
+  // Security tenet gate (checked Nov 30): nothing new is readable by a witness. The pipe and
+  // session rows hold codes, fingerprints, public keys, the act hash and signatures, sealed
+  // blobs and timestamps, as before. Names, photos, the terms, who was removed and the fact
+  // that a session belongs to a room's proposal all travel sealed or stay on the phones.
+  var _gx = null;      // starter: the open room
+  var _gxJoin = null;  // joiner: set when this session was entered from a room link
+  var GX_PIPE_KEY = 'hcp_dev_gx_pipe';
+  var GX_TICK_MS = 1500, GX_POLL_BATCH = 10, GX_CONNECT_MS = 90000, GX_HOP4_MS = 90000;
+
+  function gxList(g) { return g.order.map(function(c) { return g.m[c]; }); }
+  function gxIn(g) { return gxList(g).filter(function(m) { return m.st === 'ready' && !m.off; }); }
+  function gxPost(url, body, ms) {
+    return serverFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms || 8000) });
+  }
+  function gxCloseStalePipe() {
+    try {
+      var p = JSON.parse(localStorage.getItem(GX_PIPE_KEY) || 'null');
+      localStorage.removeItem(GX_PIPE_KEY);
+      if (p && p.code && p.host) gxPost(p.host + '/pipe/' + p.code + '/close', { fingerprint: state.fingerprint }).catch(function() {});
+    } catch (_) {}
+  }
+
+  async function gxOpen() {
+    if (!exSpaceGate()) return;
+    if (_gx) { gxRender(); return; }
+    gxCloseStalePipe();
+    cleanupSession();
+    exFlowActive = true; exConnectMode = 'start'; sessionRole = 'proposer';
+    var g = _gx = { code: null, host: null, url: '', phase: 'open', m: {}, order: [], prop: { dir: '', task: '', kind: '', value: '' }, timer: null, tick: 0, busy: false, queue: [], writing: null, leaving: false, err: '' };
+    showModal('exchange');
+    document.getElementById('exchange-header').textContent = 'Group exchange';
+    showExStep('connect');
+    gxRender();
+    var cands = [], seen = {}, primary = getWitnessUrl();
+    if (primary && getServerTrust(primary) >= SERVER_TRUST_THRESHOLD) { cands.push(primary); seen[primary.toLowerCase()] = true; }
+    getEffectiveTrustSet().forEach(function(w) {
+      var u = w && w.url ? w.url.trim().replace(/\/+$/, '') : null;
+      if (!u || seen[u.toLowerCase()] || getServerTrust(u) < SERVER_TRUST_THRESHOLD) return;
+      seen[u.toLowerCase()] = true; cands.push(u);
+    });
+    var pipeCode = generatePipeCode(), host = null;
+    for (var c = 0; c < cands.length && !host; c++) {
+      if (await tryCreatePipeOn(cands[c], pipeCode, 0) === 'created') host = cands[c];
+    }
+    if (_gx !== g) return; // left while opening
+    if (!host) { g.phase = 'noserver'; gxRender(); return; }
+    g.code = pipeCode; g.host = host; g.url = buildInviteUrl(pipeCode, host) + '&pg=1';
+    sessionWitnessUrl = host;
+    try { localStorage.setItem(GX_PIPE_KEY, JSON.stringify({ code: pipeCode, host: host })); } catch (_) {}
+    console.log('[room] opened ' + pipeCode + ' on ' + host);
+    g.phase = 'gather';
+    gxRender();
+    g.timer = setInterval(gxTick, GX_TICK_MS);
+  }
+
+  async function gxTick() {
+    var g = _gx; if (!g || g.busy) return;
+    g.busy = true; g.tick++;
+    try {
+      if ((g.phase === 'gather' || g.phase === 'compose') && g.tick % 2 === 1) await gxPollPipe(g);
+      var live = gxList(g).filter(function(m) { return m.st === 'connecting' || m.st === 'sent' || m.st === 'closing'; });
+      live.sort(function(a, b) { return (a.polled || 0) - (b.polled || 0); });
+      await Promise.all(live.slice(0, GX_POLL_BATCH).map(function(m) { m.polled = Date.now(); return gxPollMember(g, m).catch(function(e) { console.log('[room] poll failed for ' + m.their + ': ' + (e && e.message)); }); }));
+    } catch (e) { console.log('[room] tick failed:', e && e.message); }
+    finally { g.busy = false; }
+    if (_gx !== g) return;
+    gxWriteNext();
+    gxPaint();
+    if (g.leaving) gxLeaveCheck();
+  }
+
+  async function gxPollPipe(g) {
+    var data;
+    try {
+      var resp = await gxPost(g.host + '/pipe/' + g.code + '/owner', { fingerprint: state.fingerprint });
+      if (!resp.ok) return;
+      data = await resp.json();
+    } catch (_) { return; }
+    if (_gx !== g || !data || !data.found || !Array.isArray(data.redemptions)) return;
+    if (g.phase !== 'gather' && g.phase !== 'compose') return;
+    data.redemptions.forEach(function(r) {
+      if (!r || !/^[A-Z]{4}$/.test(r.redeemer_code || '') || !/^[A-Z]{4}$/.test(r.owner_code || '') || g.m[r.redeemer_code]) return;
+      var m = g.m[r.redeemer_code] = { code: r.owner_code, their: r.redeemer_code, fp: r.fingerprint || '', st: 'connecting', off: false, name: '', snap: null, t0: Date.now(), why: '' };
+      g.order.push(r.redeemer_code);
+      console.log('[room] ' + r.redeemer_code + ' joined (' + g.order.length + ' in the room)');
+      gxJoinMember(g, m);
+    });
+  }
+
+  function gxFail(m, why) { if (m.st === 'settled' || m.st === 'closing') return; m.st = 'failed'; m.why = why; console.log('[room] ' + m.their + ' failed: ' + why); }
+
+  async function gxJoinMember(g, m) {
+    try {
+      var body = await sessJoinBody(m.code, m.their, state.fingerprint, mySigningKeyJwk(), state.privateKeyJwk, true);
+      var r = await gxPost(g.host + '/session/join', body);
+      if (!r.ok) { gxFail(m, r.status === 429 ? 'too many joins from this phone for now' : 'server said ' + r.status); return; }
+      m.joined = true;
+    } catch (e) { gxFail(m, 'could not reach the server'); }
+  }
+  async function gxReveal(g, m) {
+    var me = _sessKeys[m.code]; if (!me || me.revealed) return;
+    me.revealed = true;
+    try {
+      var r = await gxPost(g.host + '/session/reveal', { my_code: m.code, session_key: me.pub, session_sig: me.sig });
+      var j = r.ok ? await r.json() : null;
+      if (!j || !j.revealed) me.revealed = false;
+    } catch (_) { me.revealed = false; }
+  }
+  async function gxSealed(g, m, obj) {
+    obj = await HCP.signSealed(obj, state.fingerprint, m.partner.fingerprint, m.sid, state.privateKeyJwk);
+    var enc = await HCP.encryptRelayPayload(obj, m.key);
+    var r = await gxPost(g.host + '/session/' + m.code + '/thread', { encrypted_snapshot: enc });
+    return r.ok;
+  }
+  // This phone's snapshot goes to a joiner only once that joiner's key is verified.
+  async function gxHello(g, m) {
+    try {
+      if (m.verified) {
+        if (m.snapSent) return; m.snapSent = true;
+        var fa = state.fingerprint || '', fb = m.partner.fingerprint || '';
+        var extras = await exBuildExtras('provider', fa < fb ? fa + '|' + fb : fb + '|' + fa);
+        extras._room = 1;
+        var snap = buildSnapshotForSharing(extras);
+        if (snap) await gxSealed(g, m, snap);
+      } else if (state.devicePublicKeyJwk && !m.helloSent) {
+        m.helloSent = true;
+        await gxSealed(g, m, { t: 'proof-hello', device_proof: buildDeviceProof() });
+      }
+    } catch (e) { console.log('[room] hello failed for ' + m.their + ': ' + e.message); }
+  }
+
+  async function gxPollMember(g, m) {
+    var resp = await serverFetch(g.host + '/session/' + m.code, { signal: AbortSignal.timeout(8000) });
+    if (!resp.ok) return;
+    var data = await resp.json();
+    if (_gx !== g || !data) return;
+    if (m.st === 'connecting') return gxConnectStep(g, m, data);
+    if (m.st === 'sent') {
+      if (data.cancelled && !data.cancelled.by_me) { m.st = 'left'; return; }
+      var st = data.proposal && data.proposal.status;
+      if (st === 'confirmed') { m.st = 'signed'; m.data = data; g.queue.push(m); console.log('[room] ' + m.their + ' signed'); }
+      else if (st === 'rejected') { m.st = 'declined'; }
+      return;
+    }
+    if (m.st === 'closing') {
+      var blob = data.partner && data.partner.encrypted_snapshot;
+      if (blob && blob !== m.seenHop) {
+        m.seenHop = blob;
+        if (await closeOpen(m.cc, 4, blob, g.host)) {
+          try { HCP.setClose(m.wrote, HCP.CLOSE_FINAL, 4); } catch (e) { console.log('[room] final failed:', e.message); return; }
+          m.wrote.closeConfirmed = true; save();
+          await Store.durable();
+          m.st = 'settled'; console.log('[room] ' + m.their + ' settled: record final, close confirmed on both'); closeRefresh();
+          return;
+        }
+      }
+      // No receipt back in time: the record stays Waiting and is finished the next time the two exchange (reconnect).
+      if (Date.now() - m.tClose > GX_HOP4_MS) { m.st = 'unconfirmed'; console.log('[room] ' + m.their + ': no receipt back; record stays Waiting'); }
+    }
+  }
+
+  async function gxConnectStep(g, m, data) {
+    if (data.cancelled && !data.cancelled.by_me) { m.st = 'left'; return; }
+    if (!data.connected || !data.partner) { if (Date.now() - m.t0 > GX_CONNECT_MS) gxFail(m, 'did not finish connecting'); return; }
+    var partner = data.partner, stage = sessPartnerStage(partner);
+    if (stage === 'older') { gxFail(m, 'their HEP is older; they need to update'); return; }
+    if (m.fp && partner.fingerprint !== m.fp) { gxFail(m, 'the connection did not check out'); return; }
+    await gxReveal(g, m);
+    if (stage === 'waiting') { if (Date.now() - m.t0 > GX_CONNECT_MS) gxFail(m, 'did not finish connecting'); return; }
+    if (!m.key) {
+      var est = await sessEstablish(m.code, partner, false);
+      if (!est.ok) { gxFail(m, est.old ? 'their HEP is older; they need to update' : 'the connection did not check out'); return; }
+      m.key = est.key; m.sid = est.sid; m.verified = est.verified;
+      m.partner = { fingerprint: partner.fingerprint, public_key: partner.public_key, thread_snapshot: null };
+      await gxHello(g, m);
+    }
+    var blob = partner.encrypted_snapshot;
+    if (!blob || blob === m.seen) { if (Date.now() - m.t0 > GX_CONNECT_MS) gxFail(m, 'did not finish connecting'); return; }
+    m.seen = blob;
+    var dec;
+    try { dec = await HCP.decryptRelayPayload(blob, m.key); } catch (_) { gxFail(m, 'the connection did not check out'); return; }
+    var vs = await HCP.verifySealed(dec, m.partner.fingerprint, state.fingerprint, m.sid, m.partner.public_key);
+    if (!vs.ok) { gxFail(m, vs.error === 'unsigned' ? 'their HEP is older; they need to update' : 'the connection did not check out'); return; }
+    if (dec && dec.t === 'close') return;
+    if (!m.verified) {
+      if (!await sessVerifyProof(m.partner, dec && dec.device_proof)) { gxFail(m, 'the connection did not check out'); return; }
+      m.verified = true; await gxHello(g, m);
+    }
+    if (dec && dec.t === 'proof-hello') return; // their snapshot follows
+    // A chain cannot exchange with itself, from any of its devices.
+    var mine = { fp: state.fingerprint, parentFp: state.myParentFp || null };
+    var theirs = { fp: m.partner.fingerprint, parentFp: (dec && typeof dec._parentFp === 'string') ? dec._parentFp : null };
+    if (HCP.sameOwner(mine, theirs)) { gxFail(m, 'this is your own chain'); gxPost(g.host + '/session/' + m.code + '/cancel', { reason: 'cancelled' }).catch(function() {}); return; }
+    m.snap = dec; m.partner.thread_snapshot = dec;
+    m.name = String((dec && dec._name) || '').slice(0, 40);
+    m.known = (state.chain || []).some(function(r) { return r && HCP.isAct(r) && r.counterparty === m.partner.fingerprint; });
+    m.st = 'ready';
+    console.log('[room] ' + m.their + ' ready' + (m.known ? ' (exchanged before)' : ''));
+  }
+
+  // --- the starter's screens ---
+  function gxAv(m) {
+    var s = m.snap, src = (s && (s._photo || s._genesisPhoto)) || '';
+    var ok = typeof src === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(src);
+    return '<span class="exs-gx-av">' + (ok ? '<img src="' + src + '" alt="">' : esc((m.name || '?').charAt(0).toUpperCase() || '?')) + '</span>';
+  }
+  function gxCheckSVG() { return '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="var(--green)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>'; }
+  function gxCaption(g, m) {
+    if (m.st === 'connecting') return '<span class="exs-gx-dot"></span>Connecting';
+    if (m.st === 'failed') return 'Could not connect: ' + esc(m.why || 'try again');
+    if (m.st === 'left') return 'Left';
+    if (m.st === 'out') return 'Not included';
+    if (g.phase === 'gather' || g.phase === 'compose') return m.off ? 'Not included' : (m.known ? 'You have exchanged before' : 'First exchange with you');
+    if (m.st === 'sent') return '<span class="exs-gx-dot"></span>Reading it';
+    if (m.st === 'signed') return '<span class="exs-gx-dot"></span>Signed, saving';
+    if (m.st === 'closing') return '<span class="exs-gx-dot"></span>Signed, saving on both phones';
+    if (m.st === 'settled') return 'Settled';
+    if (m.st === 'unconfirmed') return 'Signed. Not confirmed on this phone yet';
+    if (m.st === 'declined') return 'Said this doesn’t look right';
+    return '';
+  }
+  function gxRowsHTML(g) {
+    var gather = g.phase === 'gather', h = '';
+    gxList(g).forEach(function(m) {
+      var name = m.name ? esc(m.name) : (m.st === 'connecting' ? 'Someone' : 'No name given');
+      h += '<div class="exs-gx-row' + ((m.off || m.st === 'failed' || m.st === 'left' || m.st === 'out') ? ' off' : '') + '">' + gxAv(m);
+      h += '<div class="exs-gx-main"><div class="exs-body">' + name + '</div><div class="exs-cap">' + gxCaption(g, m) + '</div></div>';
+      if (gather && m.st === 'ready') h += '<button class="exs-gx-rm" onclick="App.gxToggle(\'' + m.their + '\')">' + (m.off ? 'Put back' : 'Remove') + '</button>';
+      else if (m.st === 'settled') h += gxCheckSVG();
+      h += '</div>';
+    });
+    return h;
+  }
+  function gxCounts(g) {
+    var L = gxList(g), c = { sent: 0, settled: 0, open: 0, working: 0 };
+    L.forEach(function(m) {
+      if (m.st === 'sent') { c.sent++; c.open++; }
+      else if (m.st === 'signed' || m.st === 'closing') { c.sent++; c.working++; }
+      else if (m.st === 'settled') { c.sent++; c.settled++; }
+      else if (m.st === 'unconfirmed' || m.st === 'declined') c.sent++;
+    });
+    return c;
+  }
+  function gxPeople(n) { return n === 1 ? '1 person' : n + ' people'; }
+  function gxSentence(g) {
+    var P = g.prop, n = gxIn(g).length, v = Number(P.value) || 0;
+    if (!P.dir) return '';
+    var amt = v ? ' ' + v.toLocaleString() + (n > 1 ? ' each' : '') : '';
+    return P.dir === 'received' ? 'You are paying ' + gxPeople(n) + amt + '.' : (n === 1 ? '1 person is' : n + ' people are') + ' paying you' + amt + '.';
+  }
+  function gxRender() {
+    var g = _gx, el = document.getElementById('ex-connect-content'); if (!g || !el) return;
+    var xb = document.getElementById('exchange-close'); if (xb) xb.style.visibility = (g.phase === 'compose') ? '' : 'hidden';
+    var h = '';
+    if (g.phase === 'open') {
+      h = '<div class="exs-grow"></div><div class="exs-wait"><i></i><span>Opening a room</span></div><div class="exs-grow"></div>';
+    } else if (g.phase === 'noserver') {
+      h = '<div class="exs-h">No server answered</div><div class="exs-m">A group exchange needs a brief connection to carry the introductions. Check your connection and try again.</div><div class="exs-grow"></div><button class="btn btn-primary" style="width:100%" onclick="App.gxCancel()">Done</button>';
+    } else if (g.phase === 'gather') {
+      h += '<div class="exs-h">Have everyone scan this</div>';
+      h += '<div class="exs-m">Or send them the link. Each person joins on their own phone and signs their own exchange with you.</div>';
+      h += '<div class="exs-gx-qr"><canvas id="gx-qr"></canvas></div>';
+      h += '<div class="exs-gx-acts"><button class="exs-switch" onclick="App.gxCopy()">Copy the link</button>' + (navigator.share ? '<button class="exs-switch" onclick="App.gxShare()">Send the link</button>' : '') + '</div>';
+      h += '<div class="exs-cap exs-gx-head" id="gx-head"></div>';
+      h += '<div id="gx-list"></div>';
+      h += '<div class="exs-wait" style="justify-content:flex-start; margin:14px 0 6px 4px"><i></i><span>Waiting for more to join</span></div>';
+      h += '<div class="exs-grow"></div>';
+      h += '<div class="exs-gx-foot"><button class="btn btn-primary" id="gx-next" style="width:100%" onclick="App.gxCompose()" disabled>Write the proposal</button>';
+      h += '<div class="exs-cancelrow"><button class="exs-cancel" onclick="App.gxCancel()">Cancel exchange</button></div></div>';
+    } else if (g.phase === 'compose') {
+      var P = g.prop;
+      h += '<div class="exs-h">One proposal for everyone</div>';
+      h += '<div class="exs-m">Each person gets the same terms and signs their own exchange with you.</div>';
+      h += '<div style="height:10px"></div>';
+      h += '<button class="exs-row" onclick="App.gxDir(\'received\')"><span class="exs-rowmain"><span class="exs-body">You are paying everyone</span></span>' + (P.dir === 'received' ? gxCheckSVG() : '') + '</button>';
+      h += '<button class="exs-row" onclick="App.gxDir(\'provided\')"><span class="exs-rowmain"><span class="exs-body">Everyone is paying you</span></span>' + (P.dir === 'provided' ? gxCheckSVG() : '') + '</button>';
+      h += '<div style="height:16px"></div>';
+      h += '<div class="exs-fl"><label for="gx-task">What it is for</label><input class="exs-box-in" id="gx-task" maxlength="120" autocomplete="off" oninput="App.gxField()" value="' + esc(P.task).replace(/"/g, '&quot;') + '"></div>';
+      h += '<div class="exs-fl"><label for="gx-kind">Kind of work (optional)</label><input class="exs-box-in" id="gx-kind" maxlength="40" autocomplete="off" oninput="App.gxField()" value="' + esc(P.kind).replace(/"/g, '&quot;') + '"></div>';
+      h += '<div class="exs-fl"><label for="gx-value">For each person</label><div style="display:flex; align-items:center; gap:8px"><input class="exs-box-in big" id="gx-value" type="number" inputmode="numeric" min="1" step="1" oninput="App.gxField()" value="' + esc(String(P.value || '')) + '">' + exMarkSVG(16) + '</div></div>';
+      h += '<div class="exs-body exs-gx-line" id="gx-line"></div>';
+      h += '<div class="exs-grow"></div>';
+      h += '<button class="btn btn-primary" id="gx-send" style="width:100%" onclick="App.gxSend()" disabled>Send</button>';
+      h += '<div class="exs-cancelrow"><button class="exs-cancel" onclick="App.gxCancel()">Cancel exchange</button></div>';
+    } else { // sending, sent
+      h += '<div class="exs-h" id="gx-title"></div>';
+      h += '<div class="exs-m" id="gx-sub"></div>';
+      h += '<div class="exs-cap exs-gx-head">' + esc(g.prop.task) + '</div>';
+      h += '<div id="gx-list"></div>';
+      h += '<div class="exs-grow"></div>';
+      h += '<button class="btn btn-primary" id="gx-done" style="width:100%" onclick="App.gxDone()">Done</button>';
+    }
+    el.innerHTML = h;
+    if (g.phase === 'gather') { try { QR.generate(g.url, document.getElementById('gx-qr'), 200); } catch (e) { console.log('[room] QR failed:', e.message); } }
+    gxPaint();
+  }
+  // Updates only what changes between ticks, so a field being typed in is never redrawn.
+  function gxPaint() {
+    var g = _gx; if (!g) return;
+    var list = document.getElementById('gx-list');
+    if (g.phase === 'gather') {
+      if (list) list.innerHTML = gxRowsHTML(g);
+      var n = gxIn(g).length, all = g.order.length, head = document.getElementById('gx-head'), nx = document.getElementById('gx-next');
+      if (head) head.textContent = all ? 'In the room: ' + all : 'No one has joined yet';
+      if (nx) nx.disabled = n === 0;
+    } else if (g.phase === 'compose') {
+      var line = document.getElementById('gx-line'), sb = document.getElementById('gx-send'), P = g.prop, n2 = gxIn(g).length;
+      if (line) line.textContent = gxSentence(g);
+      if (sb) { sb.disabled = !(P.dir && P.task.trim() && Number(P.value) > 0 && n2 > 0); sb.textContent = 'Send to ' + gxPeople(n2); }
+    } else if (g.phase === 'sending' || g.phase === 'sent') {
+      if (list) list.innerHTML = gxRowsHTML(g);
+      var c = gxCounts(g), t = document.getElementById('gx-title'), s = document.getElementById('gx-sub'), d = document.getElementById('gx-done');
+      if (t) t.textContent = g.phase === 'sending' ? 'Sending' : (c.open + c.working === 0 ? (c.settled ? 'Settled with ' + gxPeople(c.settled) : 'No one signed') : 'Sent to ' + gxPeople(c.sent));
+      if (s) s.textContent = g.leaving ? 'Finishing the ones already signed.' : (c.open + c.working === 0 ? 'Each one is a separate record on your chain and on theirs.' : c.settled + ' of ' + c.sent + ' settled. Each person signs on their own phone.');
+      if (d) { d.disabled = g.phase === 'sending' || g.leaving; d.textContent = (c.open && !g.leaving) ? 'Done, stop waiting' : 'Done'; }
+    }
+  }
+  function gxToggle(code) { var g = _gx, m = g && g.m[code]; if (!m || g.phase !== 'gather' || m.st !== 'ready') return; m.off = !m.off; gxPaint(); }
+  function gxCompose() { var g = _gx; if (!g || g.phase !== 'gather' || !gxIn(g).length) return; g.phase = 'compose'; gxRender(); }
+  function gxDir(d) { var g = _gx; if (!g || g.phase !== 'compose') return; gxField(); g.prop.dir = d; gxRender(); }
+  function gxField() {
+    var g = _gx; if (!g || g.phase !== 'compose') return;
+    var t = document.getElementById('gx-task'), k = document.getElementById('gx-kind'), v = document.getElementById('gx-value');
+    if (t) g.prop.task = t.value; if (k) g.prop.kind = k.value; if (v) g.prop.value = v.value;
+    gxPaint();
+  }
+  function gxX() { var g = _gx; if (g && g.phase === 'compose') { gxField(); g.phase = 'gather'; gxRender(); } }
+  function gxCopy() { var g = _gx; if (!g) return; try { navigator.clipboard.writeText(g.url).then(function() { toast('Link copied'); }, function() { toast('Could not copy the link'); }); } catch (_) { toast('Could not copy the link'); } }
+  function gxShare() { var g = _gx; if (!g || !navigator.share) return; navigator.share({ title: 'HEP group exchange', text: 'Join my group exchange on HEP', url: g.url }).catch(function() {}); }
+
+  // --- send: one sealed proposal per person; sending closes the room ---
+  async function gxSend() {
+    var g = _gx; if (!g || g.phase !== 'compose') return;
+    gxField();
+    var P = g.prop, v = Math.round(Number(P.value));
+    if (!P.dir || !P.task.trim() || !(v > 0)) return;
+    var inList = gxIn(g); if (!inList.length) return;
+    P.value = v; P.task = P.task.trim().slice(0, 120); P.kind = P.kind.trim().slice(0, 40);
+    g.phase = 'sending'; gxRender();
+    // The room closes first: from here the code is dead and no one else can join.
+    try { await gxPost(g.host + '/pipe/' + g.code + '/close', { fingerprint: state.fingerprint }); } catch (_) {}
+    try { localStorage.removeItem(GX_PIPE_KEY); } catch (_) {}
+    gxList(g).forEach(function(m) { if (inList.indexOf(m) < 0 && m.st !== 'failed' && m.st !== 'left') gxDrop(g, m); });
+    for (var i = 0; i < inList.length; i++) {
+      try { await gxPropose(g, inList[i]); } catch (e) { gxFail(inList[i], 'the proposal could not be sent'); }
+      gxPaint();
+    }
+    if (_gx !== g) return;
+    g.phase = 'sent'; gxPaint();
+  }
+  // The same sealed proposal the one-to-one path sends (submitSessionProposal), for one joiner.
+  async function gxPropose(g, m) {
+    var P = g.prop, ts = Date.now();
+    var content = { value: P.value, direction: P.dir, description: P.task, category: P.kind || '', duration: 0, photo: state.declarations.photo || '' };
+    var nb = crypto.getRandomValues(new Uint8Array(16));
+    m.nonce = Array.from(nb).map(function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+    content._nonce = m.nonce;
+    m.backups = closeBackupList(g.host); content.backups = m.backups;
+    var ibuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(m.nonce + '|' + content.value + '|' + content.direction + '|' + (content.description || '') + '|' + (content.category || '') + '|' + (content.duration || 0)));
+    m.ih = Array.from(new Uint8Array(ibuf)).map(function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+    content.xd = { sensorHash: _cachedDeviceHash || '', platform: navigator.platform || '', geo: _cachedGeo || null, deviceHash: _cachedDeviceHash || '' };
+    m.actHash = await HCP.computeActHash({ proposerFp: state.fingerprint, confirmerFp: m.partner.fingerprint, value: content.value, direction: content.direction, description: content.description, category: content.category, duration: content.duration, proposalTs: ts });
+    var body = { device_ts: ts, encrypted_exchange: await HCP.encryptRelayPayload(content, m.key), act_hash: m.actHash, act_sig: await HCP.signActHash(m.actHash, state.privateKey) };
+    var r = await gxPost(g.host + '/session/' + m.code + '/propose', body);
+    if (!r.ok) { gxFail(m, 'the proposal could not be sent'); return; }
+    m.st = 'sent'; m.tSent = Date.now();
+    console.log('[room] proposal sent to ' + m.their);
+  }
+  // A person left out, or still connecting when the proposal went: told so sealed, then the session ends.
+  function gxDrop(g, m) {
+    var was = m.st; m.st = 'out';
+    var cancel = function() { gxPost(g.host + '/session/' + m.code + '/cancel', { reason: 'cancelled' }).catch(function() {}); };
+    if (m.key && m.partner && (was === 'ready' || was === 'connecting')) {
+      gxSealed(g, m, { t: 'room-out' }).catch(function() {}).then(function() { setTimeout(cancel, 6000); });
+    } else if (m.joined) cancel();
+  }
+
+  // --- write: one record at a time, through the ordinary writer ---
+  async function gxWriteNext() {
+    var g = _gx; if (!g || g.writing || !g.queue.length) return;
+    var m = g.queue.shift(); g.writing = m; m.wrote = null; m.cc = null;
+    try {
+      sessionCode = m.code; sessionTheirCode = m.their; sessionRole = 'proposer'; sessionPartner = m.partner; sessionProposal = null;
+      sessionSharedKey = m.key; sessionSid = m.sid; sessionActHash = m.actHash; sessionCpActSig = null;
+      sessionProposalNonce = m.nonce; sessionProposalIntegrityHash = m.ih; sessionMyBackups = m.backups; sessionWitnessUrl = g.host;
+      state.pendingProposal = null; _sessionWritten = true;
+      await completeSessionExchange(m.data);
+      if (m.wrote) {
+        m.tClose = Date.now(); m.seenHop = (m.data.partner && m.data.partner.encrypted_snapshot) || null;
+        if (m.cc) {
+          m.st = 'closing';
+          // Write, then sign, then send: the receipt goes only once the Waiting record is on disk.
+          await Store.durable();
+          await closeSendHop(m.cc, 3);
+        } else m.st = 'settled';
+        console.log('[room] record written for ' + m.their + (m.cc ? ' (Waiting, receipt sent)' : ''));
+      } else gxFail(m, m.why || 'the signatures did not check; nothing was recorded');
+    } catch (e) { gxFail(m, 'could not be saved on this phone'); console.log('[room] write failed for ' + m.their + ': ' + (e && e.message)); }
+    finally {
+      sessionCode = null; sessionTheirCode = null; sessionPartner = null; sessionSharedKey = null; sessionSid = null; sessionActHash = null;
+      sessionProposalNonce = null; sessionProposalIntegrityHash = null; sessionMyBackups = null; sessionRole = 'proposer'; _sessionWritten = false;
+      m.data = null; g.writing = null;
+    }
+    if (_gx !== g) return;
+    try { refreshHome(); } catch (_) {}
+    gxPaint();
+    if (g.queue.length) setTimeout(gxWriteNext, 0);
+  }
+  function gxWrote(m, record, closeCtx) { m.wrote = record; m.cc = closeCtx || null; }
+
+  // --- leaving ---
+  // Before the proposal is sent: the whole room ends, nothing was signed.
+  function gxCancel() {
+    var g = _gx; if (!g) { closeModal('exchange'); return; }
+    if (g.phase === 'sending' || g.phase === 'sent') return;
+    gxList(g).forEach(function(m) { if (m.joined && m.st !== 'failed') gxPost(g.host + '/session/' + m.code + '/cancel', { reason: 'cancelled' }).catch(function() {}); });
+    if (g.code && g.host) gxPost(g.host + '/pipe/' + g.code + '/close', { fingerprint: state.fingerprint }).catch(function() {});
+    try { localStorage.removeItem(GX_PIPE_KEY); } catch (_) {}
+    gxEnd(false);
+  }
+  // After it is sent: Done stops waiting for anyone who has not signed. A person who signed in
+  // the same moment is not lost: the witness refuses the cancel and their record is still written.
+  async function gxDone() {
+    var g = _gx; if (!g || g.phase !== 'sent' || g.leaving) return;
+    g.leaving = true; gxPaint();
+    var open = gxList(g).filter(function(m) { return m.st === 'sent' || m.st === 'declined'; });
+    await Promise.all(open.map(function(m) {
+      var dec = m.st === 'declined'; // their phone is still in the session; end it there too
+      return gxPost(g.host + '/session/' + m.code + '/cancel', { reason: 'cancelled' }).then(function(r) { if (!dec && r.status !== 409) m.st = 'out'; }, function() {});
+    }));
+    gxLeaveCheck();
+  }
+  function gxLeaveCheck() {
+    var g = _gx; if (!g || !g.leaving) return;
+    var busy = g.writing || g.queue.length || gxList(g).some(function(m) { return m.st === 'sent' || m.st === 'signed' || m.st === 'closing'; });
+    if (!g.leaveT0) g.leaveT0 = Date.now();
+    if (busy && Date.now() - g.leaveT0 < 30000) return;
+    gxEnd(gxList(g).some(function(m) { return m.wrote; }));
+  }
+  function gxEnd(wrote) {
+    var g = _gx; _gx = null;
+    if (g && g.timer) clearInterval(g.timer);
+    exFlowActive = false;
+    cleanupSession();
+    closeModal('exchange');
+    try { refreshHome(); } catch (_) {}
+    if (wrote) { try { if (typeof switchTab === 'function' && activeTab !== 'home') switchTab('home'); } catch (_) {} }
+  }
+
+  // --- joiner side ---
+  // True when this session was entered from a room link and the phone on the other end is the
+  // chain that link named. The link's fingerprint (pf) came by QR or message, not through the
+  // witness, and the key check that follows (sessEstablish, the device proof) ties the session
+  // key to that fingerprint: a witness in the middle cannot pass. When pf is missing or does
+  // not match, the ordinary mark screen is shown instead.
+  function gxJoinChecked() {
+    return !!(_gxJoin && _gxJoin.pf && sessionPartner && sessionPartner.fingerprint === _gxJoin.pf);
+  }
+  function gxJoinEnter() {
+    if (!gxJoinChecked() || _gxJoin.entered || !sessionPartner._verified || !sessionPartner._snapshotDecrypted) return;
+    _gxJoin.entered = true;
+    console.log('[room] joined a room; starter key matches the link, mark not shown');
+    exConfirmSAS();
+  }
+
   // --- Redeemer side: redeem a pending invite on app open ---
   // Called after init/unlock alongside handleIncomingPayload. For an
   // initialized person this is the fast path: scan, open, connected.
@@ -10010,6 +10499,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       redeemer_code: redeemerCode,
       owner_code: data.owner_code,
       owner_name: (data.owner && data.owner.name) ? data.owner.name : (inv.pn || ''),
+      pf: inv.pf || '', pg: !!inv.pg, // v2.168.0: the starter named in the link, and whether it is a room
       ts: Date.now(),
     };
     try { localStorage.setItem(REDEEMED_INVITE_KEY, JSON.stringify(rec2)); } catch(_) {}
@@ -10019,6 +10509,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   function enterRedeemedSession(rec) {
     cleanupSession();
+    _gxJoin = rec.pg ? { pf: rec.pf || '', entered: false } : null; // v2.168.0
     sessionWitnessUrl = rec.host; // the session lives where the pipe lives
     exFlowActive = true;
     exConnectMode = 'join';
@@ -10131,6 +10622,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
             pw: pw.trim().replace(/\/+$/, ''),
             pf: (params.get('pf') || '').trim(),
             pn: (params.get('pn') || '').trim().slice(0, 80),
+            pg: params.get('pg') === '1', // v2.168.0: a group exchange room
             ts: Date.now(),
           }));
           console.log('[invite] Pending invite stored for pipe ' + pi);
@@ -11265,7 +11757,10 @@ function init() {
     h += '<button class="btn btn-primary" style="width:100%;margin:0" onclick="App.rsClose();App.exStartProviding()">Start</button>';
     h += '<p class="exs-cap" style="text-align:center;margin:0 0 14px">You will get a code to share with the other person.</p>';
     h += '<button class="btn btn-primary" style="width:100%;margin:0" onclick="App.rsClose();App.exJoinExchange()">Join</button>';
-    h += '<p class="exs-cap" style="text-align:center;margin:0">You have a code from the other person.</p>';
+    h += '<p class="exs-cap" style="text-align:center;margin:0 0 14px">You have a code from the other person.</p>';
+    // v2.168.0 (Michael, Nov 30): one proposal for a room of people.
+    h += '<button class="btn btn-secondary" style="width:100%;margin:0" onclick="App.rsClose();App.gxOpen()">Group</button>';
+    h += '<p class="exs-cap" style="text-align:center;margin:0">Several people at once. One proposal, and each person signs their own.</p>';
     h += exOffWaitingHTML();
     if (state.initialized && !state.devicePublicKeyJwk && !state.chain.some(function(r) { return r.type === HCP.RECORD_TYPE_DEVICE; })) h += '<button class="exs-quiet" style="margin-top:24px;font-size:var(--fs-caption)" onclick="App.rsClose();App.attachOldStart()">Use HEP on another device too</button>';
     h += '</div>';
@@ -11896,6 +12391,87 @@ function init() {
     }, wait);
   }
 
+  // What rides in this phone's sealed snapshot beside the chain summary: the role, the device
+  // reality summary, per-service prices and the hashed overlap list. One builder for the
+  // one-to-one path and the room (v2.168.0); salt is the pair's overlap salt.
+  async function exBuildExtras(role, salt) {
+    var extras = {};
+    if (role) extras._role = role;
+    // Device reality summary
+    var pohCount = 0, hasGeo = 0, hasSensor = 0, hasDevice = 0;
+    state.chain.forEach(function(r) {
+      if (r.pohSnapshot) pohCount++;
+      if (r.geo) hasGeo++;
+      if (r.sensorHash) hasSensor++;
+      if (r.device) hasDevice++;
+    });
+    var webgl = getWebGLRenderer();
+    extras._device = {
+      platform: navigator.platform,
+      screen: screen.width + 'x' + screen.height,
+      touchPoints: navigator.maxTouchPoints,
+      webgl: webgl || null,
+      pohSnapshots: pohCount,
+      recordsWithGeo: hasGeo,
+      recordsWithSensor: hasSensor,
+      recordsWithDevice: hasDevice,
+      totalRecords: state.chain.length,
+      capabilityMask: (_sensor.accel ? 2 : 0) | (_sensor.gyro ? 4 : 0) | (_sensor.battery ? 8 : 0) | (_sensor.network ? 16 : 0)
+    };
+    // Per-service pricing data
+    if (state.chain.length > 0) {
+      var svcMap = {};
+      state.chain.forEach(function(r) {
+        var desc = (r.description || '').trim();
+        if (!desc) return;
+        var key = desc.toLowerCase();
+        if (!svcMap[key]) {
+          svcMap[key] = { description: desc, prices: [], counterparties: {}, category: r.category || '' };
+        }
+        svcMap[key].prices.push({ value: r.value, dir: r.energyState, when: r.timestamp });
+        if (r.counterparty) svcMap[key].counterparties[r.counterparty] = 1;
+      });
+      var services = {};
+      Object.keys(svcMap).forEach(function(key) {
+        var s = svcMap[key];
+        var vals = s.prices.map(function(p) { return p.value; });
+        var provided = s.prices.filter(function(p) { return p.dir === 'provided'; });
+        var received = s.prices.filter(function(p) { return p.dir === 'received'; });
+        services[key] = {
+          desc: s.description,
+          cat: s.category,
+          n: s.prices.length,
+          g: provided.length,
+          r: received.length,
+          people: Object.keys(s.counterparties).length,
+          low: Math.min.apply(null, vals),
+          high: Math.max.apply(null, vals),
+          avg: Math.round(vals.reduce(function(a, b) { return a + b; }, 0) / vals.length),
+          prices: s.prices.slice(-10).map(function(p) { return { v: p.value, d: p.dir, w: p.when }; })
+        };
+      });
+      extras._services = services;
+    }
+    // Screen 4 overlap (ruled Oct 1, count only, never names). We send
+    // how many distinct people this chain has exchanged with, and a
+    // list of their fingerprints hashed with a salt derived from both
+    // session fingerprints. The other phone can only match an entry
+    // against fingerprints it already holds (its own counterparties),
+    // and the hashes mean nothing outside this one session. The app
+    // shows the size of the match, never which people matched.
+    try {
+      var _ppl = exDistinctPeople(state.chain);
+      extras._people = _ppl.length;
+      var _salt = salt;
+      var _hashes = [];
+      for (var _pi = 0; _pi < _ppl.length && _pi < 2000; _pi++) {
+        _hashes.push((await sensorSha256(_salt + ':' + _ppl[_pi])).substring(0, 16));
+      }
+      extras._ppl = _hashes;
+    } catch(ope) { console.log('[ex-flow] overlap extras failed:', ope.message); }
+    return extras;
+  }
+
   async function exOnConnected() {
     clearTimeout(_exJoinCheck); _exJoinCheck = null;
     if (!sessionPartner || sessionPartner._self) return;
@@ -11920,80 +12496,7 @@ function init() {
     // Build our snapshot extras once; it is sent only once the partner's key is verified.
     if (!sessionPartner._extras && sessionSharedKey) {
       // Build ex-flow extras: role, device reality, service pricing
-      var extras = {};
-      if (exInitiatorRole) extras._role = exInitiatorRole;
-      // Device reality summary
-      var pohCount = 0, hasGeo = 0, hasSensor = 0, hasDevice = 0;
-      state.chain.forEach(function(r) {
-        if (r.pohSnapshot) pohCount++;
-        if (r.geo) hasGeo++;
-        if (r.sensorHash) hasSensor++;
-        if (r.device) hasDevice++;
-      });
-      var webgl = getWebGLRenderer();
-      extras._device = {
-        platform: navigator.platform,
-        screen: screen.width + 'x' + screen.height,
-        touchPoints: navigator.maxTouchPoints,
-        webgl: webgl || null,
-        pohSnapshots: pohCount,
-        recordsWithGeo: hasGeo,
-        recordsWithSensor: hasSensor,
-        recordsWithDevice: hasDevice,
-        totalRecords: state.chain.length,
-        capabilityMask: (_sensor.accel ? 2 : 0) | (_sensor.gyro ? 4 : 0) | (_sensor.battery ? 8 : 0) | (_sensor.network ? 16 : 0)
-      };
-      // Per-service pricing data
-      if (state.chain.length > 0) {
-        var svcMap = {};
-        state.chain.forEach(function(r) {
-          var desc = (r.description || '').trim();
-          if (!desc) return;
-          var key = desc.toLowerCase();
-          if (!svcMap[key]) {
-            svcMap[key] = { description: desc, prices: [], counterparties: {}, category: r.category || '' };
-          }
-          svcMap[key].prices.push({ value: r.value, dir: r.energyState, when: r.timestamp });
-          if (r.counterparty) svcMap[key].counterparties[r.counterparty] = 1;
-        });
-        var services = {};
-        Object.keys(svcMap).forEach(function(key) {
-          var s = svcMap[key];
-          var vals = s.prices.map(function(p) { return p.value; });
-          var provided = s.prices.filter(function(p) { return p.dir === 'provided'; });
-          var received = s.prices.filter(function(p) { return p.dir === 'received'; });
-          services[key] = {
-            desc: s.description,
-            cat: s.category,
-            n: s.prices.length,
-            g: provided.length,
-            r: received.length,
-            people: Object.keys(s.counterparties).length,
-            low: Math.min.apply(null, vals),
-            high: Math.max.apply(null, vals),
-            avg: Math.round(vals.reduce(function(a, b) { return a + b; }, 0) / vals.length),
-            prices: s.prices.slice(-10).map(function(p) { return { v: p.value, d: p.dir, w: p.when }; })
-          };
-        });
-        extras._services = services;
-      }
-      // Screen 4 overlap (ruled Oct 1, count only, never names). We send
-      // how many distinct people this chain has exchanged with, and a
-      // list of their fingerprints hashed with a salt derived from both
-      // session fingerprints. The other phone can only match an entry
-      // against fingerprints it already holds (its own counterparties),
-      // and the hashes mean nothing outside this one session. The app
-      // shows the size of the match, never which people matched.
-      try {
-        var _ppl = exDistinctPeople(state.chain);
-        extras._people = _ppl.length;
-        var _salt = exOverlapSalt();
-        var _hashes = [];
-        for (var _pi = 0; _pi < _ppl.length && _pi < 2000; _pi++) {
-          _hashes.push((await sensorSha256(_salt + ':' + _ppl[_pi])).substring(0, 16));
-        }
-        extras._ppl = _hashes;
-      } catch(ope) { console.log('[ex-flow] overlap extras failed:', ope.message); }
+      var extras = await exBuildExtras(exInitiatorRole, exOverlapSalt());
       sessionPartner._extras = extras;
       exSendSnapshotIfVerified();
     }
@@ -12042,7 +12545,8 @@ function init() {
     document.getElementById('ex-verify-name').textContent = partnerName;
     exVerifyWords(partnerName === 'Connected' ? '' : partnerName);
     document.getElementById('ex-sas-code').textContent = sasResult.code;
-    exShowVerifyAfterConnect();
+    // v2.168.0: in a room the starter's key is checked against the link instead of a mark read aloud.
+    if (!gxJoinChecked()) exShowVerifyAfterConnect();
 
     // Poll for partner's encrypted snapshot if not yet received
     if (!sessionPartner._snapshotDecrypted && sessionSharedKey) {
@@ -12076,6 +12580,7 @@ function init() {
         if (rwTiles) {
           try { exRenderReceiverWait(); } catch(e) { console.log('[ex-flow] Wait re-render after snapshot failed:', e.message); }
         }
+        try { gxJoinEnter(); } catch (ge) { console.log('[room] enter failed:', ge.message); }
       });
     }
   }
@@ -14168,6 +14673,7 @@ function init() {
   // except on the first screens (Start, Join, Verify), where there is
   // no step behind. Ending is Cancel exchange (exCancelExchange).
   function exX() {
+    if (_gx) { gxX(); return; }
     var form = document.getElementById('ex-step-form');
     if (form && form.classList.contains('active')) { exBeatBack(); return; }
     var rv = document.getElementById('ex-step-rv');
@@ -17264,6 +17770,7 @@ function init() {
     showFullQR, closeFullQR,
     openCooperate, coopNewAct, coopReuseAct,
     startCooperateFlow, toggleCoopStart, exStartProviding, exStartReceiving, exJoinExchange, exSwitchToJoin, exCodeInput, exConnect, exConfirmSAS, exRejectSAS, exReviewConfirm, exContinueFromTexture, exBackToTexture, exToggleShieldPop, exToggleThreadPanel, exTogglePhotoSheet, exRenderBeat, exBeatPick, exBeatDoor, exBeatNew, exBeatPickItem, exBeatField, exBeatSend, exBeatSaveService, exBeatEdit, exBeatSwitch, exListFilter, exCRPick, exCRSwitch, exCRDoor, exCRNew, exX, exCancelExchange, exInviteQR, exSendInvite, exRVToggle, exRVLeaveWait, exRVDecline, exRVRetry, exRVDone, exSayCodeYes, exSayCodeNo, exOffShowCode, exOffCodeYes, exScanOpen, exScanClose, exRVWallet, togglePairPanel, waveMode, waveInterval, toggleWavePanel, exSelectRole, exViewProposal,
+    gxOpen, gxToggle, gxCompose, gxDir, gxField, gxSend, gxCancel, gxDone, gxCopy, gxShare,
     openExchange, closeExchange, setDirection, generateProposal, copyProposal, shareProposal,
     selectTransport, switchTransport, initiatorConfirmScan, initiatorConfirmSent, initiatorReadyScan, initiatorGoBack,
     pairCodeInput, submitPairCode,
