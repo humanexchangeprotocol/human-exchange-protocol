@@ -9971,7 +9971,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     gxCloseStalePipe();
     cleanupSession();
     exFlowActive = true; exConnectMode = 'start'; sessionRole = 'proposer';
-    var g = _gx = { code: null, host: null, street: '', room: '', phase: 'open', m: {}, order: [], prop: { dir: '', task: '', kind: '', value: '' }, timer: null, tick: 0, busy: false, queue: [], writing: null, leaving: false, err: '' };
+    var g = _gx = { code: null, host: null, street: '', room: '', phase: 'open', m: {}, order: [], prop: { dir: '', src: '', picked: false, task: '', kind: '', value: '' }, timer: null, tick: 0, busy: false, queue: [], writing: null, leaving: false, err: '' };
     showModal('exchange');
     document.getElementById('exchange-header').textContent = 'Group exchange';
     showExStep('connect');
@@ -10232,11 +10232,27 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       h += '<div class="exs-cap exs-gx-head">Who is paying? Choose one</div>';
       h += '<button class="exs-row" id="gx-dir-r" onclick="App.gxDir(\'received\')"><span class="exs-rowmain"><span class="exs-body">You are paying everyone</span></span>' + (P.dir === 'received' ? gxCheckSVG() : '<span class="exs-gx-pick"></span>') + '</button>';
       h += '<button class="exs-row" id="gx-dir-p" onclick="App.gxDir(\'provided\')"><span class="exs-rowmain"><span class="exs-body">Everyone is paying you</span></span>' + (P.dir === 'provided' ? gxCheckSVG() : '<span class="exs-gx-pick"></span>') + '</button>';
-      h += '<div style="height:16px"></div>';
-      if (gxPickList().length) h += '<button class="exs-gx-add" onclick="App.gxPickOpen()">Choose from what you offer or have done before</button>';
-      h += '<div class="exs-fl"><label for="gx-task">What it is for</label><input class="exs-box-in" id="gx-task" maxlength="120" autocomplete="off" oninput="App.gxField()" value="' + esc(P.task).replace(/"/g, '&quot;') + '"></div>';
-      h += '<div class="exs-fl"><label for="gx-kind">Kind of work (optional)</label><input class="exs-box-in" id="gx-kind" maxlength="40" autocomplete="off" oninput="App.gxField()" value="' + esc(P.kind).replace(/"/g, '&quot;') + '"></div>';
-      h += '<div class="exs-fl"><label for="gx-value">For each person</label><div style="display:flex; align-items:center; gap:8px"><input class="exs-box-in big" id="gx-value" type="number" inputmode="numeric" min="1" step="1" oninput="App.gxField()" value="' + esc(String(P.value || '')) + '">' + exMarkSVG(16) + '</div></div>';
+      // v2.171.0 (Michael, Nov 30, after his walk): three ways to say what it is for, chosen like
+      // who is paying: a service you offer, a past exchange, or something new. The first two show
+      // their list; tapping one fills the fields, which stay editable.
+      var cir = '<span class="exs-gx-pick"></span>', src = P.src || '';
+      h += '<div class="exs-cap exs-gx-head">What is it for? Choose one</div>';
+      h += '<button class="exs-row" onclick="App.gxSrc(\'offer\')"><span class="exs-rowmain"><span class="exs-body">A service you offer</span></span>' + (src === 'offer' ? gxCheckSVG() : cir) + '</button>';
+      h += '<button class="exs-row" onclick="App.gxSrc(\'done\')"><span class="exs-rowmain"><span class="exs-body">A past exchange</span></span>' + (src === 'done' ? gxCheckSVG() : cir) + '</button>';
+      h += '<button class="exs-row" onclick="App.gxSrc(\'new\')"><span class="exs-rowmain"><span class="exs-body">Something new</span></span>' + (src === 'new' ? gxCheckSVG() : cir) + '</button>';
+      h += '<div style="height:14px"></div>';
+      if ((src === 'offer' || src === 'done') && !P.picked) {
+        var L = g.pick = gxPickList().filter(function(it) { return it.src === src; });
+        h += '<div class="exs-cap exs-gx-head" style="margin-top:0">' + (src === 'offer' ? 'What you offer' : 'Exchanged before') + '</div>';
+        if (!L.length) h += '<div class="exs-body" style="color:var(--text-faint); margin:6px 4px 10px">' + (src === 'offer' ? 'You have nothing listed yet. You can list what you offer in Account.' : 'No exchanges on this chain yet.') + '</div>';
+        L.forEach(function(it, i) {
+          h += '<button class="exs-row" onclick="App.gxPick(' + i + ')"><span class="exs-rowmain"><span class="exs-body">' + esc(it.task) + '</span>' + ((it.kind || it.cap) ? '<span class="exs-cap" style="display:block">' + esc([it.kind, it.cap].filter(Boolean).join(' \u00b7 ')) + '</span>' : '') + '</span></button>';
+        });
+      } else if (src) {
+        h += '<div class="exs-fl"><label for="gx-task">What it is for</label><input class="exs-box-in" id="gx-task" maxlength="120" autocomplete="off" oninput="App.gxField()" value="' + esc(P.task).replace(/"/g, '&quot;') + '"></div>';
+        h += '<div class="exs-fl"><label for="gx-kind">Kind of work (optional)</label><input class="exs-box-in" id="gx-kind" maxlength="40" autocomplete="off" oninput="App.gxField()" value="' + esc(P.kind).replace(/"/g, '&quot;') + '"></div>';
+        h += '<div class="exs-fl"><label for="gx-value">For each person</label><div style="display:flex; align-items:center; gap:8px"><input class="exs-box-in big" id="gx-value" type="number" inputmode="numeric" min="1" step="1" oninput="App.gxField()" value="' + esc(String(P.value || '')) + '">' + exMarkSVG(16) + '</div></div>';
+      }
       h += '<div class="exs-body exs-gx-line" id="gx-line"></div>';
       h += '<div class="exs-grow"></div>';
       h += '<button class="btn btn-primary" id="gx-send" style="width:100%" onclick="App.gxSend()" disabled>Send</button>';
@@ -10264,10 +10280,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     } else if (g.phase === 'compose') {
       var line = document.getElementById('gx-line'), sb = document.getElementById('gx-send'), P = g.prop, n2 = gxIn(g).length;
       if (line) {
-        var miss = !P.dir ? 'Choose who is paying, at the top.' : (!P.task.trim() ? 'Say what it is for.' : (!(Number(P.value) > 0) ? 'Enter the amount for each person.' : ''));
+        var miss = !P.dir ? 'Choose who is paying, at the top.' : !P.src ? 'Choose what it is for.' : ((P.src === 'offer' || P.src === 'done') && !P.picked) ? 'Pick one from the list.' : (!P.task.trim() ? 'Say what it is for.' : (!(Number(P.value) > 0) ? 'Enter the amount for each person.' : ''));
         line.textContent = miss || gxSentence(g); line.classList.toggle('need', !!miss);
       }
-      if (sb) { sb.disabled = !(P.dir && P.task.trim() && Number(P.value) > 0 && n2 > 0); sb.textContent = 'Send to ' + gxPeople(n2); }
+      if (sb) { sb.disabled = !(P.dir && P.src && (P.src === 'new' || P.picked) && P.task.trim() && Number(P.value) > 0 && n2 > 0); sb.textContent = 'Send to ' + gxPeople(n2); }
     } else if (g.phase === 'sending' || g.phase === 'sent') {
       if (list) list.innerHTML = gxRowsHTML(g);
       var c = gxCounts(g), t = document.getElementById('gx-title'), s = document.getElementById('gx-sub'), d = document.getElementById('gx-done');
@@ -10299,26 +10315,24 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       var acts = HCP.acts(state.chain).filter(function(r) { return r && r.type === 'exchange' && r.description; }).slice().reverse();
       for (var i = 0; i < acts.length && out.length < 40; i++) {
         var r = acts[i], d2 = String(r.description).trim(), k = 'd' + d2.toLowerCase();
-        if (!d2 || seen[k] || seen['o' + d2.toLowerCase()]) continue; seen[k] = 1;
+        if (!d2 || seen[k]) continue; seen[k] = 1;
         out.push({ src: 'done', task: d2, kind: String(r.category || '').trim(), value: Number(r.value) > 0 ? Number(r.value) : '', cap: (Number(r.value) || 0).toLocaleString() + ' last time' });
       }
     } catch (e) { console.log('[room] pick list failed:', e.message); }
     return out;
   }
-  function gxPickOpen() {
+  function gxSrc(src) {
     var g = _gx; if (!g || g.phase !== 'compose') return;
     gxField();
-    var L = g.pick = gxPickList(), h = atHead('Choose one', false, 'rsClose'), last = '';
-    L.forEach(function(it, i) {
-      if (it.src !== last) { last = it.src; h += '<div class="exs-cap exs-gx-head">' + (it.src === 'offer' ? 'What you offer' : 'Exchanged before') + '</div>'; }
-      h += '<button class="exs-row" onclick="App.gxPick(' + i + ')"><span class="exs-rowmain"><span class="exs-body">' + esc(it.task) + '</span>' + ((it.kind || it.cap) ? '<span class="exs-cap" style="display:block">' + esc([it.kind, it.cap].filter(Boolean).join(' \u00b7 ')) + '</span>' : '') + '</span></button>';
-    });
-    rsShow(h, 'gxpick');
+    var P = g.prop;
+    if (src === 'new') { if (P.picked) { P.task = ''; P.kind = ''; P.value = ''; } P.picked = false; }
+    else P.picked = false; // show that list again
+    P.src = src; gxRender();
   }
   function gxPick(i) {
     var g = _gx, it = g && g.pick && g.pick[i]; if (!it || g.phase !== 'compose') return;
-    g.prop.task = it.task; g.prop.kind = it.kind || ''; g.prop.value = it.value === '' ? '' : String(it.value);
-    rsClose(); gxRender();
+    g.prop.task = it.task; g.prop.kind = it.kind || ''; g.prop.value = it.value === '' ? '' : String(it.value); g.prop.picked = true;
+    gxRender();
     if (it.value === '') { var v = document.getElementById('gx-value'); if (v) v.focus(); }
   }
   function gxX() { var g = _gx; if (g && g.phase === 'compose') { gxField(); g.phase = 'gather'; gxRender(); } }
@@ -17838,7 +17852,7 @@ function init() {
     showFullQR, closeFullQR,
     openCooperate, coopNewAct, coopReuseAct,
     startCooperateFlow, toggleCoopStart, exStartProviding, exStartReceiving, exJoinExchange, exSwitchToJoin, exCodeInput, exConnect, exConfirmSAS, exRejectSAS, exReviewConfirm, exContinueFromTexture, exBackToTexture, exToggleShieldPop, exToggleThreadPanel, exTogglePhotoSheet, exRenderBeat, exBeatPick, exBeatDoor, exBeatNew, exBeatPickItem, exBeatField, exBeatSend, exBeatSaveService, exBeatEdit, exBeatSwitch, exListFilter, exCRPick, exCRSwitch, exCRDoor, exCRNew, exX, exCancelExchange, exInviteQR, exSendInvite, exRVToggle, exRVLeaveWait, exRVDecline, exRVRetry, exRVDone, exSayCodeYes, exSayCodeNo, exOffShowCode, exOffCodeYes, exScanOpen, exScanClose, exRVWallet, togglePairPanel, waveMode, waveInterval, toggleWavePanel, exSelectRole, exViewProposal,
-    gxOpen, gxToggle, gxCompose, gxDir, gxField, gxSend, gxCancel, gxDone, gxPickOpen, gxPick,
+    gxOpen, gxToggle, gxCompose, gxDir, gxField, gxSend, gxCancel, gxDone, gxSrc, gxPick,
     openExchange, closeExchange, setDirection, generateProposal, copyProposal, shareProposal,
     selectTransport, switchTransport, initiatorConfirmScan, initiatorConfirmSent, initiatorReadyScan, initiatorGoBack,
     pairCodeInput, submitPairCode,
