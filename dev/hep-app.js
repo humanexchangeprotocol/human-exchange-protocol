@@ -2173,6 +2173,22 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (olderFar) notes.push(olderFar + (olderFar === 1 ? ' older exchange was' : ' older exchanges were') + ' farther than your state; how far was not recorded.');
     if (unplaced) notes.push(unplaced + (unplaced === 1 ? ' exchange carries' : ' exchanges carry') + ' no distance and ' + (unplaced === 1 ? 'is' : 'are') + ' not drawn.');
     document.getElementById('mc-r-unplaced').textContent = notes.join(' ');
+    // v2.163.1, dev only (proof is on the device): what this phone actually holds, read off the records, so an
+    // empty Reach can be explained from the screen. Counts only; no position is shown.
+    try {
+      if (window.location.pathname.indexOf('/dev/') === 0) {
+        var ok = function(g) { try { if (typeof g === 'string') g = JSON.parse(g); return !!g && typeof g.lat === 'number' && typeof g.lng === 'number'; } catch (_) { return false; } };
+        var all = HCP.countedActs(state.chain).filter(function(r) { return r.energyState === 'provided' || r.energyState === 'received'; });
+        var own = 0, oth = 0, both = 0, odd = 0;
+        all.forEach(function(r) { var o = ok(r.geo), c = ok(r.counterpartyGeo); if (o) own++; if (c) oth++; if (o && c) both++; if ((r.geo && !o) || (r.counterpartyGeo && !c)) odd++; });
+        var last = all[all.length - 1];
+        var dv = document.getElementById('mc-r-dev');
+        if (!dv) { dv = document.createElement('p'); dv.id = 'mc-r-dev'; dv.className = 'exs-cap'; dv.style.cssText = 'margin:8px 0 0; font-family:monospace; font-size:13px'; var un = document.getElementById('mc-r-unplaced'); un.parentNode.insertBefore(dv, un.nextSibling); }
+        dv.textContent = 'dev ' + APP_VERSION + ': ' + all.length + ' exchanges; own position on ' + own + '; other phone\u2019s on ' + oth + '; both on ' + both + (odd ? '; unreadable on ' + odd : '')
+          + '; newest: own ' + (last ? (ok(last.geo) ? 'yes' : 'no') : '-') + ', other ' + (last ? (ok(last.counterpartyGeo) ? 'yes' : 'no') : '-')
+          + '; this phone has a position now: ' + (_cachedGeo && typeof _cachedGeo.lat === 'number' ? 'yes' : 'no') + '.';
+      }
+    } catch (_) {}
   }
 
   // v2.81.0: My chain's person block, drawn here and again after "About you" is saved
