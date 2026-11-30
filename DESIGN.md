@@ -70,6 +70,7 @@ One page. Read it before designing or mocking up any surface. Every mockup start
 
 A design question these rules do not answer is written here when it comes up, ruled by Michael, then moved into the rules above. Nothing is designed around an open question silently.
 
+- The exchange history's choices at the top (v2.172.0, Michael, Nov 30: "a couple pills at the top"): a segmented row, All, Received, Provided and, when there are any, Not final with its count; it replaces the Show group in the Filter sheet. A record that is not final carries a section "Finish it" with one primary button, "Finish it with <first name>", which opens Start. Built on the segmented control that has no rule yet (first open question below); the wording is Claude's and not ruled.
 - The room (rule 5e), open after the build (Nov 30): (a) the list and the proposal are left-aligned reading screens with the code centred above the list, Claude's choice, which bends rule 7 (centred and left on one screen); (b) the Group button is a secondary button under two primary ones, not ruled; (c) the wording of every caption on the rows and of the two lines under the code; (d) the mark on a row is title size in accent with Remove under it, not ruled.
 - Segmented controls (Actual / Typical, Each / Week / Month / Year on the textures): no rule yet. The mockup uses a quiet pill row on `--bg-input`.
 - Charts (line weights, fills, axis labels, bar strips): no rule yet beyond rule 16's colours.

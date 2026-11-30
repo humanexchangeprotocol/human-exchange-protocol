@@ -3144,7 +3144,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
           '<p class="mc-link" style="margin:0"><a href="#" onclick="App.exDetailOpen(' + W[0].i + ');return false">See the record</a></p>';
     } else {
       h = '<div class="exs-cap" style="text-align:center">' + W.length + ' exchanges are not final yet.<br>Start an exchange with the other person when you\u2019re together and it will finish on its own.</div>' +
-          '<p class="mc-link" style="margin:0"><a href="#" onclick="App.exListOpen();return false">See the records</a></p>';
+          '<p class="mc-link" style="margin:0"><a href="#" onclick="App.exWaitingOpen();return false">See the records</a></p>';
     }
     b.innerHTML = h;
     hero.appendChild(b);
@@ -17333,7 +17333,8 @@ function init() {
   }
   function exFiltered() {
     var L = exActs();
-    if (_exF.dir !== 'all') L = L.filter(function(x) { return x.r.energyState === _exF.dir; });
+    if (_exF.dir === 'waiting') L = L.filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r); }); // v2.172.0
+    else if (_exF.dir !== 'all') L = L.filter(function(x) { return x.r.energyState === _exF.dir; });
     if (_exF.kind === '__pk') L = L.filter(function(x) { return exHasPackage(x.r); });
     else if (_exF.kind) L = L.filter(function(x) { return exKindKey(x.r.category) === _exF.kind; });
     L.sort(function(a, b) { var d = new Date(a.r.timestamp) - new Date(b.r.timestamp); return (d || a.i - b.i) * (_exF.order === 'new' ? -1 : 1); });
@@ -17341,7 +17342,6 @@ function init() {
   }
   function exFilterWords() {
     var w = [];
-    if (_exF.dir === 'provided') w.push('Provided'); else if (_exF.dir === 'received') w.push('Received');
     if (_exF.kind) { var k = exKinds().filter(function(x) { return x.key === _exF.kind; })[0]; if (k) w.push(k.label); }
     w.push(_exF.order === 'new' ? 'Newest first' : 'Oldest first');
     return w.join(' \u00b7 ');
@@ -17349,7 +17349,15 @@ function init() {
   function exListHTML() {
     var all = exActs();
     if (!all.length) return '<p class="exs-body" style="margin-top:12px">Your first exchange will appear here.</p>';
-    var h = '<div class="exs-caprow" style="margin:2px 0 4px"><span class="exs-cap">' + esc(exFilterWords()) + '</span><button class="mc-add" style="margin:0" onclick="App.exFilterOpen()"><svg width="18" height="18"><use href="#icon-filter"/></svg>Filter</button></div>';
+    // v2.172.0 (Michael, Nov 30): what the list shows is chosen at the top, in view: everything, received,
+    // provided, or the exchanges that are not final yet (with their count). Before, the unfinished ones
+    // could only be found by a faint caption somewhere in the whole history.
+    var nW = waitingActs().length;
+    if (_exF.dir === 'waiting' && !nW) _exF.dir = 'all';
+    var pill = function(k, label) { return '<button style="flex:1 1 auto;white-space:nowrap;padding:0 8px" aria-pressed="' + (_exF.dir === k) + '" onclick="App.exFilterSet(\'dir\',\'' + k + '\')">' + label + '</button>'; };
+    var h = '<div class="mc-seg" id="exl-show" style="margin:4px 0 10px">' + pill('all', 'All') + pill('received', 'Received') + pill('provided', 'Provided') + (nW ? pill('waiting', 'Not final (' + nW + ')') : '') + '</div>';
+    if (_exF.dir === 'waiting') h += '<p class="exs-cap" style="margin:0 0 8px">You both signed these, but this device never heard that the other one saved it. They count for nothing until they are finished. Open one to finish it with that person.</p>';
+    h += '<div class="exs-caprow" style="margin:2px 0 4px"><span class="exs-cap">' + esc(exFilterWords()) + '</span><button class="mc-add" style="margin:0" onclick="App.exFilterOpen()"><svg width="18" height="18"><use href="#icon-filter"/></svg>Filter</button></div>';
     var L = exFiltered();
     if (!L.length) return h + '<p class="exs-cap" style="margin-top:16px">Nothing matches. Change the filter to see more.</p>';
     var lastMonth = '';
@@ -17377,12 +17385,15 @@ function init() {
     renderHistoryTab();
     var b = rsBody('exlist'); if (b) b.innerHTML = atHead('Exchange history', false, 'rsClose') + exListHTML();
   }
+  function exWaitingOpen() { _exF.dir = 'waiting'; exListOpen(); }
+  // Finish a Waiting record (v2.172.0): an ordinary exchange with that person. Once the two phones are
+  // connected and the mark is confirmed, the reconnect (v2.157.0) finishes the record instead of a new proposal.
+  function exFinishStart() { while (_rsStack.length) rsClose(); try { while (_mcStack.length) mcClose(); } catch (_) {} exStartProviding(); }
   function exListOpen() { rsShow(atHead('Exchange history', false, 'rsClose') + exListHTML(), 'exlist'); }
   function exFilterHTML() {
     var seg = function(id, opts, cur, k) { return '<div class="mc-seg of-seg" id="' + id + '">' + opts.map(function(o) { return '<button aria-pressed="' + (cur === o[0]) + '" onclick="App.exFilterSet(\'' + k + '\',\'' + o[0] + '\')">' + o[1] + '</button>'; }).join('') + '</div>'; };
     var h = atHead('Filter', false, 'rsClose');
-    h += '<div class="exs-cap mc-group" style="margin-top:4px">Show</div>' + seg('exf-dir', [['all', 'Everything'], ['provided', 'Provided'], ['received', 'Received']], _exF.dir, 'dir');
-    h += '<div class="exs-cap mc-group">Order</div>' + seg('exf-order', [['new', 'Newest first'], ['old', 'Oldest first']], _exF.order, 'order');
+    h += '<div class="exs-cap mc-group" style="margin-top:4px">Order</div>' + seg('exf-order', [['new', 'Newest first'], ['old', 'Oldest first']], _exF.order, 'order');
     var kinds = exKinds();
     if (kinds.length) {
       var row = function(label, key) { var sel = _exF.kind === key; return '<button class="exs-row' + (sel ? ' of-pickrow-on' : '') + '" onclick="App.exFilterSet(\'kind\',\'' + key + '\')"><div class="exs-rowmain"><div class="exs-body">' + esc(label) + '</div></div>' + (sel ? '<svg width="18" height="18" style="color:var(--accent)"><use href="#icon-check"/></svg>' : '') + '</button>'; };
@@ -17426,6 +17437,12 @@ function init() {
       h += exBreakdownHTML(rcp.breakdown, r.value);
       h += '<div class="exs-cap hist-rc" data-ah="' + esc(r.actHash) + '" style="margin-top:8px">' + receiptStatusHTML(rcp, r) + '</div>';
       h += '<p class="exs-cap" style="margin:2px 0 0">Kept on this phone only. Not part of the record.</p>';
+    }
+    if (!HCP.isFinal(r) && r.type !== HCP.RECORD_TYPE_REPAIR && r.closeNonce && r.actHash) {
+      var fn = name ? closeFirstName(name) : 'them';
+      h += '<div class="exs-cap mc-group">Finish it</div>';
+      h += '<p class="exs-body" style="margin:0 0 12px">Get together with ' + esc(fn) + ', or on a call. Tap the button to get a code, ' + (name ? esc(fn) + ' taps' : 'they tap') + ' Exchange, then Join, and types it. Once you both confirm the mark, this exchange finishes by itself. Nothing is proposed again.</p>';
+      h += '<button class="btn btn-primary" style="width:100%" onclick="App.exFinishStart()">Finish it with ' + esc(fn) + '</button>';
     }
     var sh = rsShow(h, 'exdetail');
     if (rcp && rcp.sig) {
@@ -17845,7 +17862,7 @@ function init() {
   return {
     exNoSpaceInfo, storeProbe: function() { return Store.probe(); }, storeGet: function(k) { return Store.get(k); }, storeInfo: function() { return Store.info(); }, storeDurable: function() { return Store.durable(); },
     init, setupStep, completeSetup: completeSetupWrapped, goToInstallOrPin,
-    switchTab, histFilter, rsClose, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
+    switchTab, histFilter, rsClose, exWaitingOpen, exFinishStart, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
     capturePhoto, uploadPhoto, handlePhotoFile, submitDeclarations, skipDeclarations, rangeUpdate, submitRange, skipRange, rangeNav, toggleValTag,
     setupToggleLocation, setupToggleMotion, submitSensors,
     addSkill, removeSkill, addEdu, removeEdu, dcDrag, toggleSkillPicker,
