@@ -876,9 +876,10 @@ button.exs-stack.single { cursor: pointer; }
 .exs-mark { color: var(--text-faint); flex-shrink: 0; }
 .exs-cancelrow { display: flex; justify-content: flex-start; padding-top: 12px; }
 /* Group exchange (v2.168.0): the room's list. Tokens only. */
-.exs-gx-qr { display: flex; justify-content: flex-start; margin: 16px 0 10px; }
-.exs-gx-qr canvas { background: #fff; padding: 8px; border-radius: var(--radius-sm); max-width: 100%; height: auto; }
-.exs-gx-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.exs-gx-code { margin: 22px 0 18px; }
+.exs-gx-side { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; }
+.exs-gx-mark { font-size: var(--fs-title); font-weight: 600; letter-spacing: 3px; color: var(--accent); line-height: 1.1; }
+.exs-gx-side .exs-gx-rm { padding: 6px 0 0; }
 .exs-gx-head { margin: 18px 0 2px 4px; color: var(--text-faint); }
 .exs-gx-row { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--border); }
 .exs-gx-row.off .exs-body, .exs-gx-row.off .exs-gx-av { opacity: .45; }

@@ -9937,9 +9937,12 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // Starter side: this engine keeps one context per joiner and does not use the single-session
   // variables, except to write a record. Records are written one at a time (gxWriteNext): one
   // joiner's context is loaded into those variables and the ordinary record writer runs.
-  // Joiner side: the ordinary confirmer flow. In a room the mark is not compared by eye; the
-  // joiner's phone checks instead that the starter's key is the one named in the link or QR
-  // (pf), which never passed through the witness (see gxJoinChecked).
+  // Joiner side: the ordinary exchange. A room is joined by its typed code only (ruled Nov 30,
+  // v2.169.0): the starter's screen shows six letters, the witness's street and a four-letter
+  // room code (witness v2.16.0), and a person types them on Join. Each pair has its own mark,
+  // as in any exchange: the joiner's phone shows it, the starter's list shows it beside that
+  // person's name, and the two are compared by eye or aloud. The QR and link join built in
+  // v2.168.0 are retired (a scanned link can open the browser instead of the installed app).
   // Security tenet gate (checked Nov 30): nothing new is readable by a witness. The pipe and
   // session rows hold codes, fingerprints, public keys, the act hash and signatures, sealed
   // blobs and timestamps, as before. Names, photos, the terms, who was removed and the fact
@@ -9968,28 +9971,36 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     gxCloseStalePipe();
     cleanupSession();
     exFlowActive = true; exConnectMode = 'start'; sessionRole = 'proposer';
-    var g = _gx = { code: null, host: null, url: '', phase: 'open', m: {}, order: [], prop: { dir: '', task: '', kind: '', value: '' }, timer: null, tick: 0, busy: false, queue: [], writing: null, leaving: false, err: '' };
+    var g = _gx = { code: null, host: null, street: '', room: '', phase: 'open', m: {}, order: [], prop: { dir: '', task: '', kind: '', value: '' }, timer: null, tick: 0, busy: false, queue: [], writing: null, leaving: false, err: '' };
     showModal('exchange');
     document.getElementById('exchange-header').textContent = 'Group exchange';
     showExStep('connect');
     gxRender();
-    var cands = [], seen = {}, primary = getWitnessUrl();
-    if (primary && getServerTrust(primary) >= SERVER_TRUST_THRESHOLD) { cands.push(primary); seen[primary.toLowerCase()] = true; }
-    getEffectiveTrustSet().forEach(function(w) {
-      var u = w && w.url ? w.url.trim().replace(/\/+$/, '') : null;
-      if (!u || seen[u.toLowerCase()] || getServerTrust(u) < SERVER_TRUST_THRESHOLD) return;
-      seen[u.toLowerCase()] = true; cands.push(u);
-    });
-    var pipeCode = generatePipeCode(), host = null;
-    for (var c = 0; c < cands.length && !host; c++) {
-      if (await tryCreatePipeOn(cands[c], pipeCode, 0) === 'created') host = cands[c];
-    }
+    // The room opens on a live witness picked as Start picks one, so its code has a street.
+    var picked = null;
+    try { picked = await exPickStartWitness(); } catch (e) { console.log('[room] pick failed:', e.message); }
     if (_gx !== g) return; // left while opening
-    if (!host) { g.phase = 'noserver'; gxRender(); return; }
-    g.code = pipeCode; g.host = host; g.url = buildInviteUrl(pipeCode, host) + '&pg=1';
+    if (!picked || !picked.url || !picked.street) { g.phase = 'noserver'; gxRender(); return; }
+    var host = picked.url, pipeCode = generatePipeCode(), room = null, old = false;
+    for (var tries = 0; tries < 4 && !room && !old; tries++) {
+      var rb = crypto.getRandomValues(new Uint8Array(4));
+      var rc = Array.from(rb).map(function(x) { return PAIR_CHARS[x % PAIR_CHARS.length]; }).join('');
+      try {
+        var cr = await gxPost(host + '/pipe', { pipe_code: pipeCode, fingerprint: state.fingerprint, public_key: mySigningKeyJwk(), max_redemptions: 0, room_code: rc });
+        if (cr.status === 409) { pipeCode = generatePipeCode(); continue; } // that code is in use there; draw another
+        if (!cr.ok) break;
+        var cj = await cr.json();
+        if (cj && cj.created && cj.room_code === rc) room = rc;
+        else if (cj && cj.created) old = true; // a witness before v2.16.0 opened a pipe with no room code
+      } catch (e) { break; }
+    }
+    if (_gx !== g) return;
+    if (old) { gxPost(host + '/pipe/' + pipeCode + '/close', { fingerprint: state.fingerprint }).catch(function() {}); g.phase = 'oldserver'; gxRender(); return; }
+    if (!room) { g.phase = 'noserver'; gxRender(); return; }
+    g.code = pipeCode; g.host = host; g.street = picked.street; g.room = room;
     sessionWitnessUrl = host;
     try { localStorage.setItem(GX_PIPE_KEY, JSON.stringify({ code: pipeCode, host: host })); } catch (_) {}
-    console.log('[room] opened ' + pipeCode + ' on ' + host);
+    console.log('[room] opened on ' + host + ' (street ' + picked.street + ')');
     g.phase = 'gather';
     gxRender();
     g.timer = setInterval(gxTick, GX_TICK_MS);
@@ -10113,6 +10124,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       var est = await sessEstablish(m.code, partner, false);
       if (!est.ok) { gxFail(m, est.old ? 'their HEP is older; they need to update' : 'the connection did not check out'); return; }
       m.key = est.key; m.sid = est.sid; m.verified = est.verified;
+      try { m.mark = await HCP.sessionMark(m.sid); } catch (_) { m.mark = ''; }
       m.partner = { fingerprint: partner.fingerprint, public_key: partner.public_key, thread_snapshot: null };
       await gxHello(g, m);
     }
@@ -10167,7 +10179,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       var name = m.name ? esc(m.name) : (m.st === 'connecting' ? 'Someone' : 'No name given');
       h += '<div class="exs-gx-row' + ((m.off || m.st === 'failed' || m.st === 'left' || m.st === 'out') ? ' off' : '') + '">' + gxAv(m);
       h += '<div class="exs-gx-main"><div class="exs-body">' + name + '</div><div class="exs-cap">' + gxCaption(g, m) + '</div></div>';
-      if (gather && m.st === 'ready') h += '<button class="exs-gx-rm" onclick="App.gxToggle(\'' + m.their + '\')">' + (m.off ? 'Put back' : 'Remove') + '</button>';
+      if (gather && m.st === 'ready') h += '<div class="exs-gx-side"><span class="exs-gx-mark">' + esc(m.mark || '') + '</span><button class="exs-gx-rm" onclick="App.gxToggle(\'' + m.their + '\')">' + (m.off ? 'Put back' : 'Remove') + '</button></div>';
       else if (m.st === 'settled') h += gxCheckSVG();
       h += '</div>';
     });
@@ -10198,11 +10210,13 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       h = '<div class="exs-grow"></div><div class="exs-wait"><i></i><span>Opening a room</span></div><div class="exs-grow"></div>';
     } else if (g.phase === 'noserver') {
       h = '<div class="exs-h">No server answered</div><div class="exs-m">A group exchange needs a brief connection to carry the introductions. Check your connection and try again.</div><div class="exs-grow"></div><button class="btn btn-primary" style="width:100%" onclick="App.gxCancel()">Done</button>';
+    } else if (g.phase === 'oldserver') {
+      h = '<div class="exs-h">This server cannot host a group yet</div><div class="exs-m">It needs an update first. An ordinary exchange still works.</div><div class="exs-grow"></div><button class="btn btn-primary" style="width:100%" onclick="App.gxCancel()">Done</button>';
     } else if (g.phase === 'gather') {
-      h += '<div class="exs-h">Have everyone scan this</div>';
-      h += '<div class="exs-m">Or send them the link. Each person joins on their own phone and signs their own exchange with you.</div>';
-      h += '<div class="exs-gx-qr"><canvas id="gx-qr"></canvas></div>';
-      h += '<div class="exs-gx-acts"><button class="exs-switch" onclick="App.gxCopy()">Copy the link</button>' + (navigator.share ? '<button class="exs-switch" onclick="App.gxShare()">Send the link</button>' : '') + '</div>';
+      h += '<div class="exs-h">Your code</div>';
+      h += '<div class="exs-m">Everyone taps Exchange, then Join, and types it.</div>';
+      h += '<div class="exs-gx-code">' + exCodeHtml(g.street, g.room) + '</div>';
+      h += '<div class="exs-m" style="margin-top:0">Each person sees four characters on their phone. The same four are beside their name here. If they do not match, remove that person.</div>';
       h += '<div class="exs-cap exs-gx-head" id="gx-head"></div>';
       h += '<div id="gx-list"></div>';
       h += '<div class="exs-wait" style="justify-content:flex-start; margin:14px 0 6px 4px"><i></i><span>Waiting for more to join</span></div>';
@@ -10233,7 +10247,6 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       h += '<button class="btn btn-primary" id="gx-done" style="width:100%" onclick="App.gxDone()">Done</button>';
     }
     el.innerHTML = h;
-    if (g.phase === 'gather') { try { QR.generate(g.url, document.getElementById('gx-qr'), 200); } catch (e) { console.log('[room] QR failed:', e.message); } }
     gxPaint();
   }
   // Updates only what changes between ticks, so a field being typed in is never redrawn.
@@ -10267,8 +10280,6 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     gxPaint();
   }
   function gxX() { var g = _gx; if (g && g.phase === 'compose') { gxField(); g.phase = 'gather'; gxRender(); } }
-  function gxCopy() { var g = _gx; if (!g) return; try { navigator.clipboard.writeText(g.url).then(function() { toast('Link copied'); }, function() { toast('Could not copy the link'); }); } catch (_) { toast('Could not copy the link'); } }
-  function gxShare() { var g = _gx; if (!g || !navigator.share) return; navigator.share({ title: 'HEP group exchange', text: 'Join my group exchange on HEP', url: g.url }).catch(function() {}); }
 
   // --- send: one sealed proposal per person; sending closes the room ---
   async function gxSend() {
@@ -10390,19 +10401,22 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   // --- joiner side ---
-  // True when this session was entered from a room link and the phone on the other end is the
-  // chain that link named. The link's fingerprint (pf) came by QR or message, not through the
-  // witness, and the key check that follows (sessEstablish, the device proof) ties the session
-  // key to that fingerprint: a witness in the middle cannot pass. When pf is missing or does
-  // not match, the ordinary mark screen is shown instead.
-  function gxJoinChecked() {
-    return !!(_gxJoin && _gxJoin.pf && sessionPartner && sessionPartner.fingerprint === _gxJoin.pf);
-  }
-  function gxJoinEnter() {
-    if (!gxJoinChecked() || _gxJoin.entered || !sessionPartner._verified || !sessionPartner._snapshotDecrypted) return;
-    _gxJoin.entered = true;
-    console.log('[room] joined a room; starter key matches the link, mark not shown');
-    exConfirmSAS();
+  // What a person typed on Join may be a room's code. Asked of every witness on the code's
+  // street at once, before the ordinary join; a witness with no such room says so and the
+  // ordinary join goes ahead. Returns a redeemed record, 'closed', 'self', or null.
+  async function gxTryRoom(roomCode, bundle) {
+    if (!/^[ACDEFGHJKMNPQRTUVWXYZ]{4}$/.test(roomCode) || !bundle || !bundle.length) return null;
+    var rb = crypto.getRandomValues(new Uint8Array(4));
+    var mine = Array.from(rb).map(function(x) { return PAIR_CHARS[x % PAIR_CHARS.length]; }).join('');
+    var answers = await Promise.all(bundle.map(function(u) {
+      return gxPost(u + '/room/' + roomCode + '/redeem', { redeemer_code: mine, fingerprint: state.fingerprint, public_key: mySigningKeyJwk() }, 5000)
+        .then(function(r) { return (r.ok) ? r.json().then(function(j) { return { u: u, j: j }; }) : null; }).catch(function() { return null; });
+    }));
+    var hit = answers.filter(function(a) { return a && a.j && a.j.accepted && /^[A-Z]{4}$/.test(a.j.owner_code || ''); })[0];
+    if (hit) return { host: hit.u, redeemer_code: mine, owner_code: hit.j.owner_code, owner_name: '', room: true, ts: Date.now() };
+    if (answers.some(function(a) { return a && a.j && a.j.reason === 'same_chain'; })) return 'self';
+    if (answers.some(function(a) { return a && a.j && a.j.reason === 'closed'; })) return 'closed';
+    return null;
   }
 
   // --- Redeemer side: redeem a pending invite on app open ---
@@ -10499,7 +10513,6 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       redeemer_code: redeemerCode,
       owner_code: data.owner_code,
       owner_name: (data.owner && data.owner.name) ? data.owner.name : (inv.pn || ''),
-      pf: inv.pf || '', pg: !!inv.pg, // v2.168.0: the starter named in the link, and whether it is a room
       ts: Date.now(),
     };
     try { localStorage.setItem(REDEEMED_INVITE_KEY, JSON.stringify(rec2)); } catch(_) {}
@@ -10509,7 +10522,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   function enterRedeemedSession(rec) {
     cleanupSession();
-    _gxJoin = rec.pg ? { pf: rec.pf || '', entered: false } : null; // v2.168.0
+    _gxJoin = rec.room ? { room: true } : null; // v2.169.0: this session is one person's seat in a room
     sessionWitnessUrl = rec.host; // the session lives where the pipe lives
     exFlowActive = true;
     exConnectMode = 'join';
@@ -10521,6 +10534,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     document.getElementById('exchange-header').textContent = 'New exchange';
     showExStep('connect');
     var who = rec.owner_name ? esc(String(rec.owner_name).slice(0, 40)) : 'them';
+    if (rec.room) { document.getElementById('ex-connect-content').innerHTML = '<div class="exs-grow"></div><div class="exs-wait"><i></i><span>Joining the group</span></div><div class="exs-grow"></div>'; exPostJoin(sessionCode, sessionTheirCode); return; }
     document.getElementById('ex-connect-content').innerHTML =
       '<div style="text-align:center; padding:24px 0;">' +
       '<div style="display:flex; align-items:center; gap:8px; justify-content:center;">' +
@@ -10622,7 +10636,6 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
             pw: pw.trim().replace(/\/+$/, ''),
             pf: (params.get('pf') || '').trim(),
             pn: (params.get('pn') || '').trim().slice(0, 80),
-            pg: params.get('pg') === '1', // v2.168.0: a group exchange room
             ts: Date.now(),
           }));
           console.log('[invite] Pending invite stored for pipe ' + pi);
@@ -12209,6 +12222,19 @@ function init() {
       bundle = [getWitnessUrl()]; // an older app's four-letter code meets on the configured witness
     }
 
+    // v2.169.0: the six letters may be a room's code (group exchange). One question to the
+    // street's witnesses first; an ordinary code gets "no such room" and joins as before.
+    if (street) {
+      var roomRec = await gxTryRoom(starterCode, bundle);
+      if (roomRec === 'closed' || roomRec === 'self') {
+        toast(roomRec === 'self' ? 'That is your own group. A chain cannot exchange with itself.' : 'That group has already been sent. Ask them to start another.');
+        if (btn) { btn.textContent = 'Connect'; btn.disabled = false; }
+        exJoinWrongCode();
+        return;
+      }
+      if (roomRec) { console.log('[room] the code is a room; joining it'); enterRedeemedSession(roomRec); return; }
+    }
+
     // Joiner's my_code is derived from the starter's code
     sessionCode = deriveJoinCode(starterCode);
     sessionTheirCode = starterCode;
@@ -12287,7 +12313,9 @@ function init() {
         // A wrong Join code (ruled Oct 2): the starter registers before
         // anyone can read the code, so a code that finds no one within a
         // short grace is wrong. Shake, clear, stay on Join.
-        if (exConnectMode === 'join') {
+        // v2.169.0: not in a room. The witness has already said the room exists, and the
+        // starter's phone takes a few seconds to open this person's session.
+        if (exConnectMode === 'join' && !_gxJoin) {
           clearTimeout(_exJoinCheck);
           _exJoinCheck = setTimeout(exJoinWrongCode, EX_JOIN_GRACE_MS);
         }
@@ -12545,8 +12573,7 @@ function init() {
     document.getElementById('ex-verify-name').textContent = partnerName;
     exVerifyWords(partnerName === 'Connected' ? '' : partnerName);
     document.getElementById('ex-sas-code').textContent = sasResult.code;
-    // v2.168.0: in a room the starter's key is checked against the link instead of a mark read aloud.
-    if (!gxJoinChecked()) exShowVerifyAfterConnect();
+    exShowVerifyAfterConnect();
 
     // Poll for partner's encrypted snapshot if not yet received
     if (!sessionPartner._snapshotDecrypted && sessionSharedKey) {
@@ -12580,7 +12607,6 @@ function init() {
         if (rwTiles) {
           try { exRenderReceiverWait(); } catch(e) { console.log('[ex-flow] Wait re-render after snapshot failed:', e.message); }
         }
-        try { gxJoinEnter(); } catch (ge) { console.log('[room] enter failed:', ge.message); }
       });
     }
   }
@@ -17770,7 +17796,7 @@ function init() {
     showFullQR, closeFullQR,
     openCooperate, coopNewAct, coopReuseAct,
     startCooperateFlow, toggleCoopStart, exStartProviding, exStartReceiving, exJoinExchange, exSwitchToJoin, exCodeInput, exConnect, exConfirmSAS, exRejectSAS, exReviewConfirm, exContinueFromTexture, exBackToTexture, exToggleShieldPop, exToggleThreadPanel, exTogglePhotoSheet, exRenderBeat, exBeatPick, exBeatDoor, exBeatNew, exBeatPickItem, exBeatField, exBeatSend, exBeatSaveService, exBeatEdit, exBeatSwitch, exListFilter, exCRPick, exCRSwitch, exCRDoor, exCRNew, exX, exCancelExchange, exInviteQR, exSendInvite, exRVToggle, exRVLeaveWait, exRVDecline, exRVRetry, exRVDone, exSayCodeYes, exSayCodeNo, exOffShowCode, exOffCodeYes, exScanOpen, exScanClose, exRVWallet, togglePairPanel, waveMode, waveInterval, toggleWavePanel, exSelectRole, exViewProposal,
-    gxOpen, gxToggle, gxCompose, gxDir, gxField, gxSend, gxCancel, gxDone, gxCopy, gxShare,
+    gxOpen, gxToggle, gxCompose, gxDir, gxField, gxSend, gxCancel, gxDone,
     openExchange, closeExchange, setDirection, generateProposal, copyProposal, shareProposal,
     selectTransport, switchTransport, initiatorConfirmScan, initiatorConfirmSent, initiatorReadyScan, initiatorGoBack,
     pairCodeInput, submitPairCode,
