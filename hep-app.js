@@ -305,20 +305,180 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     return devKey;
   })();
 
+  // --- Store (v2.166.0; Michael, Nov 30 2026: "we need to move to the larger database") ---
+  // The chain, its keys, the parent record, the backup marker and the copied-exchange notes live
+  // in IndexedDB (the browser's large store) instead of localStorage (about 5 MB per site, shared
+  // by production and /dev/). The chain stays in memory exactly as before: reads are synchronous
+  // from a copy loaded once at start; a write updates the copy and goes to the database in the
+  // background, so nothing on the proposal / confirm path waits. Store.durable() resolves once
+  // every write made so far is committed; the close uses it so a record is called Final only
+  // when it is saved (ruled Nov 30). First run on a device: copy, read back, compare, and only
+  // then clear the old copy; the old chain is also kept beside it as <key>_before_idb.
+  // Local only: nothing here leaves the device. A browser with no usable database keeps working
+  // on localStorage as before.
+  var Store = (function() {
+    var DB = 'hep-store', OS = 'kv', NAMES = ['', '_keys', '_parent', '_backup', '_copyinfo'];
+    var FLAG = 'hep_store_idb_' + SK;
+    var db = null, mem = {}, mode = 'ls', out = [], lsFail = null, note = '', full = false;
+    function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+    function openDb() {
+      return new Promise(function(res) {
+        try {
+          if (!window.indexedDB) return res(null);
+          var rq = indexedDB.open(DB, 1);
+          rq.onupgradeneeded = function() { if (!rq.result.objectStoreNames.contains(OS)) rq.result.createObjectStore(OS); };
+          rq.onsuccess = function() { res(rq.result); };
+          rq.onerror = function() { res(null); };
+        } catch (e) { res(null); }
+      });
+    }
+    // One write transaction, asked to reach the disk before it reports done.
+    function tx(fn) {
+      return new Promise(function(res, rej) {
+        var t;
+        try {
+          try { t = db.transaction(OS, 'readwrite', { durability: 'strict' }); } catch (e1) { t = db.transaction(OS, 'readwrite'); }
+          t.oncomplete = function() { res(); };
+          t.onerror = function() { rej(t.error || new Error('write failed')); };
+          t.onabort = function() { rej(t.error || new Error('write aborted')); };
+          fn(t.objectStore(OS));
+        } catch (e) { rej(e); }
+      });
+    }
+    function readMine() {
+      return new Promise(function(res, rej) {
+        var o = {};
+        try {
+          var t = db.transaction(OS, 'readonly'), os = t.objectStore(OS);
+          NAMES.forEach(function(sfx) { var rq = os.get(SK + sfx); rq.onsuccess = function() { if (rq.result !== undefined && rq.result !== null) o[SK + sfx] = rq.result; }; });
+          t.oncomplete = function() { res(o); };
+          t.onerror = t.onabort = function() { rej(t.error || new Error('read failed')); };
+        } catch (e) { rej(e); }
+      });
+    }
+    // v2.167.0 (Michael, Nov 30): no message here. The person hears about saving in one place only: before an
+    // exchange starts, if this device cannot hold it (probe, below). A write that fails mid-exchange stops the close.
+    function failed(e) {
+      console.error('[store] WRITE FAILED:', e && (e.name || '') + ' ' + (e && e.message || e));
+      full = true;
+    }
+    // Can this device save an exchange right now? Writes a few kilobytes, waits for the disk, removes them.
+    function probe() {
+      var k = SK + '_probe', v = new Array(4097).join('x');
+      if (mode === 'ls') { try { localStorage.setItem(k, v); localStorage.removeItem(k); full = false; } catch (e) { full = true; } return Promise.resolve(!full); }
+      return tx(function(os) { os.put(v, k); }).then(function() { return tx(function(os) { os.delete(k); }); }).then(function() { full = false; return true; }, function(e) { console.warn('[store] probe failed:', e && e.name); full = true; return false; });
+    }
+    function track(p) {
+      out.push(p);
+      var drop = function() { var i = out.indexOf(p); if (i >= 0) out.splice(i, 1); };
+      p.then(drop, function(e) { drop(); failed(e); });
+      return p;
+    }
+    async function init() {
+      var flagged = lsGet(FLAG) === '1';
+      var p = openDb();
+      var first = await Promise.race([p, new Promise(function(r) { setTimeout(function() { r('slow'); }, 4000); })]);
+      if (first === 'slow') {
+        // A device already moved must never fall back to an empty localStorage: wait for the database.
+        if (!flagged) { p.then(function(d) { try { if (d) d.close(); } catch (e) {} }); note = 'database slow to open; using the small store'; return mode; }
+        first = await p;
+      }
+      if (!first) { if (flagged) throw new Error('store-unavailable'); note = 'no database on this browser; using the small store'; return mode; }
+      db = first;
+      var have = await readMine();
+      var ls = {}; NAMES.forEach(function(sfx) { var v = lsGet(SK + sfx); if (v !== null) ls[sfx] = v; });
+      var lsHas = ls[''] !== undefined, idbHas = have[SK] !== undefined;
+      function clearLs() { NAMES.forEach(function(sfx) { try { localStorage.removeItem(SK + sfx); } catch (e) {} }); }
+      if (!idbHas && (lsHas || ls['_keys'] !== undefined)) {
+        try {
+          await tx(function(os) { NAMES.forEach(function(sfx) { if (ls[sfx] !== undefined) os.put(ls[sfx], SK + sfx); }); if (lsHas) os.put(ls[''], SK + '_before_idb'); });
+          var back = await readMine();
+          var same = NAMES.every(function(sfx) { return ls[sfx] === back[SK + sfx]; });
+          if (!same) throw new Error('read-back differs');
+          have = back;
+          localStorage.setItem(FLAG, '1');
+          clearLs();
+          note = 'moved from the small store';
+          console.log('[store] moved this chain from localStorage to IndexedDB (' + (lsHas ? ls[''].length : 0) + ' chars), read back and compared');
+        } catch (e) {
+          note = 'move failed (' + (e && e.message) + '); using the small store';
+          console.warn('[store] ' + note);
+          try { db.close(); } catch (_) {} db = null; return mode;
+        }
+      } else if (idbHas && lsHas) {
+        // A copy turned up in localStorage after the move (an old tab of the app, or a move cut short).
+        // Same chain holding every record the database has: take it. Anything else: keep the database
+        // and set the found copy aside in the database. Nothing is thrown away.
+        var adopt = false;
+        try {
+          var a = JSON.parse(ls['']), b = JSON.parse(have[SK]), ac = a.chain || [], bc = b.chain || [];
+          if (a.fingerprint && a.fingerprint === b.fingerprint && ac.length >= bc.length) {
+            var sig = {}; ac.forEach(function(r) { if (r && r.signature) sig[r.signature] = 1; });
+            adopt = bc.every(function(r) { return r && r.signature && sig[r.signature]; });
+          }
+        } catch (e) {}
+        var stamp = Date.now();
+        await tx(function(os) { NAMES.forEach(function(sfx) { if (ls[sfx] !== undefined) os.put(ls[sfx], adopt ? SK + sfx : SK + '_found_' + stamp + sfx); }); });
+        have = await readMine();
+        clearLs();
+        note = adopt ? 'took a newer copy found in the small store' : 'kept the database; a different copy found in the small store was set aside';
+        console.log('[store] ' + note);
+      }
+      mem = have; mode = 'idb';
+      if (have[SK] !== undefined) { try { localStorage.setItem(FLAG, '1'); } catch (e) {} }
+      return mode;
+    }
+    function get(k) { if (mode === 'ls') return lsGet(k); return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; }
+    function set(k, v) {
+      if (mode === 'ls') { try { localStorage.setItem(k, v); lsFail = null; } catch (e) { lsFail = e; failed(e); } return; }
+      mem[k] = v;
+      if (k === SK) { try { localStorage.setItem(FLAG, '1'); } catch (e) {} }
+      track(tx(function(os) { os.put(v, k); }));
+    }
+    function remove(k) {
+      if (mode === 'ls') { try { localStorage.removeItem(k); } catch (e) {} return; }
+      delete mem[k];
+      track(tx(function(os) { os.delete(k); }));
+    }
+    // Delete chain: every key of this chain, the set-aside copies included.
+    function wipe() {
+      NAMES.forEach(function(sfx) { try { localStorage.removeItem(SK + sfx); } catch (e) {} });
+      try { localStorage.removeItem(FLAG); } catch (e) {}
+      if (mode !== 'idb') return Promise.resolve();
+      mem = {};
+      return track(tx(function(os) { os.delete(IDBKeyRange.bound(SK, SK + '￿')); }));
+    }
+    // Resolves when every write made so far is on disk; rejects if one of them failed.
+    function durable() {
+      if (mode === 'ls') return lsFail ? Promise.reject(lsFail) : Promise.resolve();
+      return Promise.all(out.slice()).then(function() {});
+    }
+    // What this device allows, for the dev line in Settings and for the console.
+    async function info() {
+      var o = { mode: mode, note: note, chainChars: (get(SK) || '').length, usage: null, quota: null, persisted: null };
+      try { if (navigator.storage && navigator.storage.estimate) { var e = await navigator.storage.estimate(); o.usage = e.usage; o.quota = e.quota; } } catch (e1) {}
+      try { if (navigator.storage && navigator.storage.persisted) o.persisted = await navigator.storage.persisted(); } catch (e2) {}
+      return o;
+    }
+    // Ask the browser to keep this site's data when the device runs short of space.
+    function keep() { try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(function(p) { if (!p) return navigator.storage.persist(); }).catch(function() {}); } catch (e) {} }
+    return { init: init, get: get, set: set, remove: remove, wipe: wipe, durable: durable, info: info, keep: keep, probe: probe, full: function() { return full; }, mode: function() { return mode; }, note: function() { return note; } };
+  })();
+
   // --- Storage ---
   function save() {
-    localStorage.setItem(SK, JSON.stringify({
+    Store.set(SK, JSON.stringify({
       chain: state.chain, fingerprint: state.fingerprint,
       declarations: state.declarations, settings: state.settings,
     }));
   }
   async function saveKeys(pin) {
-    localStorage.setItem(SK + '_keys', JSON.stringify(
+    Store.set(SK + '_keys', JSON.stringify(
       await HCP.encryptWithPIN(state.devicePublicKeyJwk ? { publicKey: state.publicKeyJwk, privateKey: state.privateKeyJwk, devicePublicKey: state.devicePublicKeyJwk } : { publicKey: state.publicKeyJwk, privateKey: state.privateKeyJwk }, pin)
     ));
   }
   function load() {
-    const raw = localStorage.getItem(SK);
+    const raw = Store.get(SK);
     if (!raw) return false;
     const d = JSON.parse(raw);
     state.chain = d.chain || [];
@@ -333,7 +493,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     return true;
   }
   async function loadKeys(pin) {
-    const raw = localStorage.getItem(SK + '_keys');
+    const raw = Store.get(SK + '_keys');
     if (!raw) throw new Error('No keys');
     const keys = await HCP.decryptWithPIN(JSON.parse(raw), pin);
     state.publicKeyJwk = keys.publicKey;
@@ -1281,8 +1441,8 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var btn = document.getElementById('at-btn'); if (btn) { btn.disabled = true; btn.textContent = 'Setting\u2026'; }
     try {
       var P = await HCP.makeParent(state.publicKeyJwk, pw, hint);
-      localStorage.setItem(SK + '_parent', JSON.stringify(P.stored));
-      try { await appendRecord(P.record); } catch (ae) { localStorage.removeItem(SK + '_parent'); throw ae; }
+      Store.set(SK + '_parent', JSON.stringify(P.stored));
+      try { await appendRecord(P.record); } catch (ae) { Store.remove(SK + '_parent'); throw ae; }
       save();
       console.log('[attach] old: parent created, fp ' + P.stored.parentFp);
       atOldEnter();
@@ -1576,7 +1736,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
             // record; it is now kept in this display-only table too. Nothing new is sent.
             if (need[oh]) { info[oh] = { street: o.street || '', city: o.city || '', state: o.state || '', geo: o.geo || null, counterpartyGeo: o.counterpartyGeo || (info[oh] && info[oh].counterpartyGeo) || null }; filled++; }
           }
-          if (filled) { localStorage.setItem(COPY_INFO_KEY, JSON.stringify(info)); console.log('[sync] filled location for ' + filled + ' earlier copies'); }
+          if (filled) { Store.set(COPY_INFO_KEY, JSON.stringify(info)); console.log('[sync] filled location for ' + filled + ' earlier copies'); }
         }
       } catch (e) { console.log('[sync] copy info failed', e.message); }
       var labels = Object.assign({}, p.deviceLabels || {}, state.settings.deviceLabels || {});
@@ -1624,7 +1784,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // public key (a restored or different chain leaves an orphan, ignored).
   function pkState() {
     var stored = null;
-    try { stored = JSON.parse(localStorage.getItem(SK + '_parent') || 'null'); } catch (e) { stored = null; }
+    try { stored = JSON.parse(Store.get(SK + '_parent') || 'null'); } catch (e) { stored = null; }
     var rec = null;
     for (var i = 0; i < state.chain.length; i++) {
       var r = state.chain[i];
@@ -1699,10 +1859,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var btn = document.getElementById('pk-btn'); if (btn) { btn.disabled = true; btn.textContent = 'Creating\u2026'; }
     try {
       var P = await HCP.makeParent(state.publicKeyJwk, pw, hint);
-      localStorage.setItem(SK + '_parent', JSON.stringify(P.stored));
+      Store.set(SK + '_parent', JSON.stringify(P.stored));
       try {
         await appendRecord(P.record);
-      } catch (ae) { localStorage.removeItem(SK + '_parent'); throw ae; }
+      } catch (ae) { Store.remove(SK + '_parent'); throw ae; }
       save();
       var ok = await HCP.verifyParentRecord(state.chain[state.chain.length - 1], state.publicKeyJwk);
       console.log('[parent] record appended at seq ' + P.record.seq + ', parent signature ' + (ok ? 'verified' : 'FAILED') + ', fp ' + P.stored.parentFp);
@@ -1758,7 +1918,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // originals fill a local, display-only table (originalHash -> street/city/state/geo); readers
   // fall back to it. Never written to the chain; the chain record stays as it was signed.
   var COPY_INFO_KEY = SK + '_copyinfo';
-  function copyInfo() { try { return JSON.parse(localStorage.getItem(COPY_INFO_KEY) || '{}'); } catch (e) { return {}; } }
+  function copyInfo() { try { return JSON.parse(Store.get(COPY_INFO_KEY) || '{}'); } catch (e) { return {}; } }
   function withCopyInfo(r) {
     if (r.type !== HCP.RECORD_TYPE_REPAIR || r.city || r.state || !r.originalHash) return r;
     var c = copyInfo()[r.originalHash]; if (!c) return r;
@@ -3000,8 +3160,8 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // when there are exchanges on the chain that no backup has captured,
   // and says how many. Saving a backup (or restoring one) records the act
   // count in SK_backup; the line returns when a new exchange lands.
-  function backupMarker() { try { return JSON.parse(localStorage.getItem(SK + '_backup') || 'null'); } catch(e) { return null; } }
-  function markBackedUp(file) { try { localStorage.setItem(SK + '_backup', JSON.stringify({ acts: state.chain.filter(HCP.isAct).length, seq: state.chain.length - 1, at: new Date().toISOString(), file: file || '' })); } catch(e) {} }
+  function backupMarker() { try { return JSON.parse(Store.get(SK + '_backup') || 'null'); } catch(e) { return null; } }
+  function markBackedUp(file) { try { Store.set(SK + '_backup', JSON.stringify({ acts: state.chain.filter(HCP.isAct).length, seq: state.chain.length - 1, at: new Date().toISOString(), file: file || '' })); } catch(e) {} }
   function renderBrowserStorageBanner() {
     var existing = document.getElementById('browser-storage-banner');
     if (existing) existing.remove();
@@ -5748,7 +5908,8 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var played = false;
     if (closeCtx) {
       if (exRVIsShowing()) { try { ldrStart(role); played = true; _exRV.finish = true; } catch(le) { console.log('[ladder] failed:', le.message); } }
-      closeRun(closeCtx);
+      // v2.166.0: write, then sign, then send. The receipts start only once the Waiting record is on disk.
+      (function(cc) { Store.durable().then(function() { closeRun(cc); }, function(e) { closeSaveFailed(cc, e); }); })(closeCtx);
     } else {
       try { played = exPlayCompletion(); } catch(pe) { console.log('[ex-flow] completion play failed:', pe.message); }
     }
@@ -5803,6 +5964,12 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('hep-box1|' + ctx.nonce + '|' + ctx.actHash + '|' + role));
     return HCP.bufToHex(buf).slice(0, 32);
   }
+  // The record could not be written to this device: no receipt is sent and the screen does not say Settled.
+  function closeSaveFailed(ctx, e) {
+    console.error('[close] record not saved on this device:', e && e.message); closeTrace('NOT SAVED on this phone (' + (e && e.message) + '): close stopped');
+    try { closeStop(); } catch (_) {}
+    try { if (_ldr && !_ldr.completing) { _ldr.stalled = true; if (_ldr.timer) { clearInterval(_ldr.timer); _ldr.timer = null; } if (exRVIsShowing()) exRenderRV('notconfirmed'); } } catch (_) {}
+  }
   function closeRun(ctx) {
     if (ctx.role === 'proposer') {
       // v2.161.0 (Michael, Oct 18): the test switch is back, dev only: hold hop 3 here and hop 4 on the
@@ -5812,16 +5979,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
         if (sentOk) ldrDone(3);
         closeWait(ctx, 4, function() {
           try { HCP.setClose(ctx.record, HCP.CLOSE_FINAL, 4); } catch (e) { console.log('[close] final failed:', e.message); return; }
-          ldrDone(4);
-          ctx.record.closeConfirmed = true; save(); console.log('[close] hop 4 received: record final, close confirmed on both'); closeTrace('hop 4 received: my record is FINAL, close confirmed on both'); closeRefresh();
+          ctx.record.closeConfirmed = true; save();
+          // v2.166.0 (ruled Nov 30): Final is shown only once the write is confirmed on disk.
+          Store.durable().then(function() { ldrDone(4); console.log('[close] hop 4 received: record final, close confirmed on both'); closeTrace('hop 4 received: my record is FINAL, close confirmed on both'); closeRefresh(); }, function(e) { closeSaveFailed(ctx, e); });
         });
       });
     } else {
       closeWait(ctx, 3, function() {
         try { HCP.setClose(ctx.record, HCP.CLOSE_FINAL, 3); } catch (e) { console.log('[close] final failed:', e.message); return; }
-        save(); console.log('[close] hop 3 received: record final'); closeTrace('my record is FINAL'); closeRefresh();
-        ldrDone(4);
-        setTimeout(function() { closeSendHop(ctx, 4); }, closeTestDelay(4));
+        save();
+        // v2.166.0 (ruled Nov 30): the receipt that makes the other phone Final goes only once this phone's Final is on disk.
+        Store.durable().then(function() {
+          console.log('[close] hop 3 received: record final'); closeTrace('my record is FINAL'); closeRefresh();
+          ldrDone(4);
+          setTimeout(function() { closeSendHop(ctx, 4); }, closeTestDelay(4));
+        }, function(e) { closeSaveFailed(ctx, e); });
       });
     }
   }
@@ -6002,7 +6174,8 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       var ctx = closeWrapCtx(rec, 'confirmer'); ctx.seen = 3;
       closeWrapShow(rec, 'confirmer');
       try { HCP.setClose(rec, HCP.CLOSE_FINAL, 3); } catch (e) { console.log('[close] final failed:', e.message); return; }
-      save(); console.log('[close] reconnect: hop 3 received, record was ' + was + ', now final; sending hop 4'); closeRefresh();
+      save(); await Store.durable(); // v2.166.0: on disk before the receipt goes
+      console.log('[close] reconnect: hop 3 received, record was ' + was + ', now final; sending hop 4'); closeRefresh();
       ldrDone(4);
       await closeSendHop(ctx, 4);
     } catch (e) { console.log('[close] reconnect failed:', e.message); }
@@ -9263,6 +9436,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (typed !== 'DELETE') { toast('Deletion cancelled'); return; }
 
     // Scorched earth
+    Store.wipe(); // v2.166.0: the database copy, the keys, and the set-aside copies
+    // v2.167.1 (Michael, Nov 30): the safety copies kept by the October production jump go too, so
+    // "permanently erased from this device" is true.
+    ['', '_keys', '_backup'].forEach(function(sfx) { try { localStorage.removeItem(SK + '_before_v2136' + sfx); } catch (e) {} });
     localStorage.removeItem(SK);
     localStorage.removeItem(SK + '_keys');
     localStorage.removeItem(SK + '_parent');
@@ -10565,25 +10742,37 @@ function init() {
     initSensors();
     checkReferral();
     setupInstallPrompt();
-    if (load() && state.fingerprint) {
-      checkForUpdates();
-      showLockScreen();
-    } else {
-      showScreen('setup');
-      // Desktop: make import prominent
-      if (isDesktopBrowser()) {
-        var importBtns = document.querySelectorAll('#setup .step button[onclick*="importBackup"]:not(.exs-quiet)');
-        importBtns.forEach(function(btn) {
-          btn.style.background = 'var(--accent)';
-          btn.style.color = '#fff';
-          btn.style.textDecoration = 'none';
-          btn.style.padding = '12px 24px';
-          btn.style.borderRadius = '8px';
-          btn.style.fontSize = '15px';
-          btn.textContent = 'Import an existing chain';
-        });
+    // v2.166.0: the chain is read from the large store, which opens a moment after the page does.
+    Store.init().then(function() {
+      console.log('[store] ' + Store.mode() + (Store.note() ? ': ' + Store.note() : ''));
+      if (load() && state.fingerprint) {
+        checkForUpdates();
+        showLockScreen();
+      } else {
+        showScreen('setup');
+        // Desktop: make import prominent
+        if (isDesktopBrowser()) {
+          var importBtns = document.querySelectorAll('#setup .step button[onclick*="importBackup"]:not(.exs-quiet)');
+          importBtns.forEach(function(btn) {
+            btn.style.background = 'var(--accent)';
+            btn.style.color = '#fff';
+            btn.style.textDecoration = 'none';
+            btn.style.padding = '12px 24px';
+            btn.style.borderRadius = '8px';
+            btn.style.fontSize = '15px';
+            btn.textContent = 'Import an existing chain';
+          });
+        }
       }
-    }
+      if (state.fingerprint) Store.keep();
+      Store.probe();
+    }, function(e) {
+      console.error('[store] could not start:', e && e.message);
+      var d = document.createElement('div');
+      d.setAttribute('style', 'position:fixed; inset:0; z-index:99999; background:var(--bg, #fff); color:var(--text, #111); display:flex; align-items:center; justify-content:center; padding:32px; text-align:center; font-size:17px; line-height:1.5;');
+      d.textContent = 'This device\u2019s storage did not open. Close the app completely and open it again. Your chain has not been changed.';
+      document.body.appendChild(d);
+    });
     // Phase B passthrough verification: probe a seeded witness for a
     // signed peer list and log the outcome. Delayed by 5s so it does
     // not contend with initial UI render. Fire-and-forget; the
@@ -11081,6 +11270,32 @@ function init() {
     if (state.initialized && !state.devicePublicKeyJwk && !state.chain.some(function(r) { return r.type === HCP.RECORD_TYPE_DEVICE; })) h += '<button class="exs-quiet" style="margin-top:24px;font-size:var(--fs-caption)" onclick="App.rsClose();App.attachOldStart()">Use HEP on another device too</button>';
     h += '</div>';
     rsShow(h, 'exdoors');
+    // v2.167.0: check there is room for the record before the person starts (see exSpaceGate).
+    Store.probe().then(function(ok) { if (!ok && _rsStack.length && _rsStack[_rsStack.length - 1].getAttribute('data-key') === 'exdoors') { rsClose(); exNoSpaceShow(); } });
+  }
+  // v2.167.0 (Michael, Nov 30, by voice): an exchange does not start on a device that cannot save it. One plain
+  // line, and an icon beside it that opens a reading sheet with the reason and what to do (the same pattern as
+  // the backup reminder). This is the only place the app speaks about saving.
+  function exSpaceGate() {
+    var was = Store.full();
+    Store.probe();
+    if (was) { exNoSpaceShow(); return false; }
+    return true;
+  }
+  function exNoSpaceShow() {
+    var h = atHead('Exchange', true, 'rsClose');
+    h += '<div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:40px;">';
+    h += '<div class="home-backup-row" style="align-items:flex-start"><button class="home-backup-warn" style="margin:-10px 0 0 -10px;flex-shrink:0" aria-label="Why this matters" onclick="App.exNoSpaceInfo()"><svg width="18" height="18"><use href="#icon-warning"/></svg></button>';
+    h += '<div class="exs-body">This device has no space left to save an exchange. Free up some space and try again.</div></div>';
+    h += '</div>';
+    rsShow(h, 'exnospace');
+  }
+  function exNoSpaceInfo() {
+    var h = atHead('No space on this device', false, 'rsClose');
+    h += '<p class="exs-body" style="margin:0 0 14px">An exchange is a very small record, a few kilobytes, far less than one photo. This device is so full that even that cannot be saved, so the exchange was not started.</p>';
+    h += '<p class="exs-body" style="margin:0 0 14px">To make room, delete something you no longer need, such as old photos, videos or apps you do not use, or move them to a computer or another device. Then tap Exchange again.</p>';
+    h += '<p class="exs-body" style="margin:0 0 14px">Your existing records are still here. Nothing has been removed.</p>';
+    rsShow(h, 'exnospaceinfo');
   }
   function exStartProviding() {
     exInitiatorRole = 'provider';
@@ -11351,6 +11566,7 @@ function init() {
   async function exBeginStart() {
     var url = getWitnessUrl();
     if (!url) { openCooperate(); return; }
+    if (!exSpaceGate()) return;
 
     exFlowActive = true;
     exConnectMode = 'start';
@@ -11415,6 +11631,7 @@ function init() {
   function exJoinExchange() {
     var url = getWitnessUrl();
     if (!url) { openCooperate(); return; }
+    if (!exSpaceGate()) return;
 
     exFlowActive = true;
     exConnectMode = 'join';
@@ -13507,9 +13724,12 @@ function init() {
   function exSayCodeYes() {
     var ctx = _ldr && _ldr.ctx; if (!ctx || !ctx.record) return;
     try { HCP.setClose(ctx.record, HCP.CLOSE_FINAL, ctx.role === 'proposer' ? 4 : 3); ctx.record.closeVoice = true; } catch (e) { toast('Could not finish: ' + e.message); return; }
-    save(); console.log('[close] final by voice (code ' + _ldr.code + ')'); closeRefresh();
-    _ldr.stalled = false; _ldr.real = [true, true, true, true]; _ldr.shown = 3; _ldr.last = Date.now() - LDR_MIN_MS; _ldr.sub = '';
-    exRenderRV('ladder'); _ldr.timer = setInterval(ldrStep, 100);
+    save();
+    Store.durable().then(function() {
+      console.log('[close] final by voice (code ' + _ldr.code + ')'); closeRefresh();
+      _ldr.stalled = false; _ldr.real = [true, true, true, true]; _ldr.shown = 3; _ldr.last = Date.now() - LDR_MIN_MS; _ldr.sub = '';
+      exRenderRV('ladder'); _ldr.timer = setInterval(ldrStep, 100);
+    }, function(e) { closeSaveFailed(ctx, e); });
   }
   function exSayCodeNo() { if (exRVIsShowing()) exRenderRV('notconfirmed'); }
   function ldrLines() {
@@ -16834,6 +17054,18 @@ function init() {
     return '<div class="exs-row st-row"><div class="exs-rowmain"><div class="exs-body">' + word + '</div><div class="exs-cap">' + cap + '</div></div>' +
       '<div class="switch' + (on ? ' on' : '') + '" id="' + id + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" style="cursor:pointer" onclick="' + onclick + '"></div></div>';
   }
+  // v2.166.0, dev only: which store this device uses, how big the chain is, and what the browser allows.
+  function storeSize(n) { if (typeof n !== 'number') return '?'; if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB'; if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB'; return Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function storeLine() {
+    Store.info().then(function(o) {
+      var el = document.getElementById('st-store-line'); if (!el) return;
+      var acts = 0; try { acts = state.chain.filter(HCP.isAct).length; } catch (e) {}
+      var t = 'Storage: ' + (o.mode === 'idb' ? 'large store' : 'small store (about 5 MB)') + (o.note ? ' (' + o.note + ')' : '') + '. This chain: ' + storeSize(o.chainChars) + ' for ' + acts + (acts === 1 ? ' exchange' : ' exchanges') + '.';
+      if (o.persisted !== null) t += ' Protected from clean-up: ' + (o.persisted ? 'yes' : 'no') + '.';
+      if (o.quota) t += ' (The whole site, app files included: ' + storeSize(o.usage || 0) + ' of ' + storeSize(o.quota) + ' the browser allows.)';
+      el.textContent = t;
+    }).catch(function() {});
+  }
   function stRow(word, cap, onclick, cls) {
     return '<button class="exs-row' + (cls ? ' ' + cls : '') + '" onclick="' + onclick + '"><div class="exs-rowmain"><div class="exs-body">' + word + '</div>' + (cap ? '<div class="exs-cap">' + cap + '</div>' : '') + '</div><svg class="exs-chev" width="18" height="18"><use href="#icon-chevron-right"/></svg></button>';
   }
@@ -16865,6 +17097,8 @@ function init() {
     // This app
     if (/\/dev\//.test(location.pathname)) {
       h += '<div class="exs-cap mc-group">Testing (dev only)</div>';
+      h += '<div class="exs-cap" id="st-store-line" style="padding:6px 0 10px; color:var(--text-dim);">Storage: checking\u2026</div>';
+      setTimeout(storeLine, 0);
       h += stSwitchRow('Slow the close', 'Holds each receipt (hop 3 when this phone proposes, hop 4 when it confirms) for 5 seconds, so a connection can be cut on purpose.', state.settings.testDelayReceipt, 'switch-test-delay-receipt', 'App.toggleTestDelayReceipt()');
     }
     h += '<div class="exs-cap mc-group">This app</div>';
@@ -17021,6 +17255,7 @@ function init() {
   }
 
   return {
+    exNoSpaceInfo, storeProbe: function() { return Store.probe(); }, storeGet: function(k) { return Store.get(k); }, storeInfo: function() { return Store.info(); }, storeDurable: function() { return Store.durable(); },
     init, setupStep, completeSetup: completeSetupWrapped, goToInstallOrPin,
     switchTab, histFilter, rsClose, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
     capturePhoto, uploadPhoto, handlePhotoFile, submitDeclarations, skipDeclarations, rangeUpdate, submitRange, skipRange, rangeNav, toggleValTag,

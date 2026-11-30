@@ -9437,6 +9437,9 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
     // Scorched earth
     Store.wipe(); // v2.166.0: the database copy, the keys, and the set-aside copies
+    // v2.167.1 (Michael, Nov 30): the safety copies kept by the October production jump go too, so
+    // "permanently erased from this device" is true.
+    ['', '_keys', '_backup'].forEach(function(sfx) { try { localStorage.removeItem(SK + '_before_v2136' + sfx); } catch (e) {} });
     localStorage.removeItem(SK);
     localStorage.removeItem(SK + '_keys');
     localStorage.removeItem(SK + '_parent');
