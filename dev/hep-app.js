@@ -1569,9 +1569,12 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
         if (Object.keys(need).length) {
           var info = copyInfo(), filled = 0;
           for (var k = 0; k < theirs.length; k++) {
-            var o = theirs[k]; if (!HCP.isAct(o) || !(o.city || o.state || o.street || o.geo)) continue;
+            var o = theirs[k]; if (!HCP.isAct(o) || !(o.city || o.state || o.street || o.geo || o.counterpartyGeo)) continue;
             var oh = o.type === HCP.RECORD_TYPE_REPAIR ? o.originalHash : await HCP.hashRecord(o);
-            if (need[oh]) { info[oh] = { street: o.street || '', city: o.city || '', state: o.state || '', geo: o.geo || null }; filled++; }
+            // v2.164.0 (Michael, Nov 30): the other person's position rides beside the original on the device that made the
+            // exchange, so Reach differed between a person's own devices. It already arrives in the sealed sync pack with the
+            // record; it is now kept in this display-only table too. Nothing new is sent.
+            if (need[oh]) { info[oh] = { street: o.street || '', city: o.city || '', state: o.state || '', geo: o.geo || null, counterpartyGeo: o.counterpartyGeo || (info[oh] && info[oh].counterpartyGeo) || null }; filled++; }
           }
           if (filled) { localStorage.setItem(COPY_INFO_KEY, JSON.stringify(info)); console.log('[sync] filled location for ' + filled + ' earlier copies'); }
         }
@@ -1758,14 +1761,16 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   function copyInfo() { try { return JSON.parse(localStorage.getItem(COPY_INFO_KEY) || '{}'); } catch (e) { return {}; } }
   function withCopyInfo(r) {
     if (r.type !== HCP.RECORD_TYPE_REPAIR || r.city || r.state || !r.originalHash) return r;
-    var c = copyInfo()[r.originalHash]; return c ? Object.assign({}, r, c) : r;
+    var c = copyInfo()[r.originalHash]; if (!c) return r;
+    var out = Object.assign({}, r); Object.keys(c).forEach(function(k) { if (c[k] !== null && c[k] !== '' && c[k] !== undefined) out[k] = c[k]; }); // v2.164.0: an empty entry never hides what the copy holds
+    return out;
   }
   function mcActs() {
     var ex = HCP.countedActs(state.chain).map(withCopyInfo).filter(function(r) { return r.energyState === 'provided' || r.energyState === 'received'; }); // Waiting counts for nothing (Oct 16)
     if (!ex.length) return { list: [], span: 1 };
     var t0 = new Date(ex[0].timestamp).getTime();
     var list = ex.map(function(r) {
-      return { t: (new Date(r.timestamp).getTime() - t0) / 86400000, dir: r.energyState === 'provided' ? 'p' : 'r', v: Number(r.value) || 0, person: r.counterparty || '?', city: (r.city || '').trim().toLowerCase(), st: (r.state || '').trim().toLowerCase(), rb: (typeof r.reachBand === 'number' && r.reachBand >= 0 && r.reachBand <= 4) ? r.reachBand : mcReachBand(r.geo, r.counterpartyGeo) };
+      return { t: (new Date(r.timestamp).getTime() - t0) / 86400000, dir: r.energyState === 'provided' ? 'p' : 'r', v: Number(r.value) || 0, person: r.counterparty || '?', city: (r.city || '').trim().toLowerCase(), st: (r.state || '').trim().toLowerCase(), rb: (typeof r.reachBand === 'number' && r.reachBand >= 0 && r.reachBand <= 4) ? r.reachBand : mcReachBand(r.geo, r.counterpartyGeo), copy: r.type === HCP.RECORD_TYPE_REPAIR };
     });
     var span = Math.max(1, (Date.now() - t0) / 86400000);
     return { list: list, span: span };
@@ -2144,16 +2149,16 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     function top(o) { var best = null, n = 0; Object.keys(o).forEach(function(k) { if (o[k] > n) { n = o[k]; best = k; } }); return best; }
     var homeCity = top(cc), homeSt = top(sc);
     var seed = 19; function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
-    var counts = [0, 0, 0, 0, 0], unplaced = 0, olderFar = 0;
+    var counts = [0, 0, 0, 0, 0], unplaced = 0, olderFar = 0, unHere = 0, unElse = 0;
     A.list.forEach(function(e) {
       var ring = e.rb;
       if (ring === null) {
-        if (!e.city && !e.st) { unplaced++; return; }
+        if (!e.city && !e.st) { unplaced++; if (e.copy) unElse++; else unHere++; return; }
         if (homeCity && e.city && (e.city + '|' + e.st) === homeCity) ring = 0;
         else if (!e.st && e.city && homeCity && homeCity.split('|')[0] === e.city) ring = 0;
         else if (homeSt && e.st && e.st === homeSt) ring = 1;
         else if (e.st) { olderFar++; return; }
-        else { unplaced++; return; }
+        else { unplaced++; if (e.copy) unElse++; else unHere++; return; }
       }
       counts[ring]++;
       var r0 = ring ? R[ring - 1] : 0, r1 = R[ring], a = rnd() * Math.PI * 2, d = r0 + 5 + rnd() * Math.max(1, r1 - r0 - 10);
@@ -2172,19 +2177,22 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var notes = [];
     if (olderFar) notes.push(olderFar + (olderFar === 1 ? ' older exchange was' : ' older exchanges were') + ' farther than your state; how far was not recorded.');
     if (unplaced) notes.push(unplaced + (unplaced === 1 ? ' exchange carries' : ' exchanges carry') + ' no distance and ' + (unplaced === 1 ? 'is' : 'are') + ' not drawn.');
+    // v2.164.0 (Michael, Nov 30): say where the undrawn ones were made, so a device with no location of its own (often a PC) shows as the reason.
+    if (unplaced && unElse) notes.push(unHere + ' of them ' + (unHere === 1 ? 'was' : 'were') + ' made on this device, ' + unElse + ' on your other devices. A device with no location of its own cannot place its exchanges.');
     document.getElementById('mc-r-unplaced').textContent = notes.join(' ');
     // v2.163.1, dev only (proof is on the device): what this phone actually holds, read off the records, so an
     // empty Reach can be explained from the screen. Counts only; no position is shown.
     try {
       if (window.location.pathname.indexOf('/dev/') === 0) {
         var ok = function(g) { try { if (typeof g === 'string') g = JSON.parse(g); return !!g && typeof g.lat === 'number' && typeof g.lng === 'number'; } catch (_) { return false; } };
-        var all = HCP.countedActs(state.chain).filter(function(r) { return r.energyState === 'provided' || r.energyState === 'received'; });
+        var all = HCP.countedActs(state.chain).map(withCopyInfo).filter(function(r) { return r.energyState === 'provided' || r.energyState === 'received'; });
+        var made = all.filter(function(r) { return r.type !== HCP.RECORD_TYPE_REPAIR; }).length;
         var own = 0, oth = 0, both = 0, odd = 0;
         all.forEach(function(r) { var o = ok(r.geo), c = ok(r.counterpartyGeo); if (o) own++; if (c) oth++; if (o && c) both++; if ((r.geo && !o) || (r.counterpartyGeo && !c)) odd++; });
         var last = all[all.length - 1];
         var dv = document.getElementById('mc-r-dev');
         if (!dv) { dv = document.createElement('p'); dv.id = 'mc-r-dev'; dv.className = 'exs-cap'; dv.style.cssText = 'margin:8px 0 0; font-family:monospace; font-size:13px'; var un = document.getElementById('mc-r-unplaced'); un.parentNode.insertBefore(dv, un.nextSibling); }
-        dv.textContent = 'dev ' + APP_VERSION + ': ' + all.length + ' exchanges; own position on ' + own + '; other phone\u2019s on ' + oth + '; both on ' + both + (odd ? '; unreadable on ' + odd : '')
+        dv.textContent = 'dev ' + APP_VERSION + ': ' + all.length + ' exchanges (' + made + ' made here, ' + (all.length - made) + ' copied); own position on ' + own + '; other phone\u2019s on ' + oth + '; both on ' + both + (odd ? '; unreadable on ' + odd : '')
           + '; newest: own ' + (last ? (ok(last.geo) ? 'yes' : 'no') : '-') + ', other ' + (last ? (ok(last.counterpartyGeo) ? 'yes' : 'no') : '-')
           + '; this phone has a position now: ' + (_cachedGeo && typeof _cachedGeo.lat === 'number' ? 'yes' : 'no') + '.';
       }
