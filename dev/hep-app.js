@@ -319,7 +319,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   var Store = (function() {
     var DB = 'hep-store', OS = 'kv', NAMES = ['', '_keys', '_parent', '_backup', '_copyinfo'];
     var FLAG = 'hep_store_idb_' + SK;
-    var db = null, mem = {}, mode = 'ls', out = [], lsFail = null, note = '', failTold = 0;
+    var db = null, mem = {}, mode = 'ls', out = [], lsFail = null, note = '', full = false;
     function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
     function openDb() {
       return new Promise(function(res) {
@@ -356,9 +356,17 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
         } catch (e) { rej(e); }
       });
     }
+    // v2.167.0 (Michael, Nov 30): no message here. The person hears about saving in one place only: before an
+    // exchange starts, if this device cannot hold it (probe, below). A write that fails mid-exchange stops the close.
     function failed(e) {
       console.error('[store] WRITE FAILED:', e && (e.name || '') + ' ' + (e && e.message || e));
-      if (Date.now() - failTold > 10000) { failTold = Date.now(); try { toast('This device could not save. Check its storage.'); } catch (_) {} }
+      full = true;
+    }
+    // Can this device save an exchange right now? Writes a few kilobytes, waits for the disk, removes them.
+    function probe() {
+      var k = SK + '_probe', v = new Array(4097).join('x');
+      if (mode === 'ls') { try { localStorage.setItem(k, v); localStorage.removeItem(k); full = false; } catch (e) { full = true; } return Promise.resolve(!full); }
+      return tx(function(os) { os.put(v, k); }).then(function() { return tx(function(os) { os.delete(k); }); }).then(function() { full = false; return true; }, function(e) { console.warn('[store] probe failed:', e && e.name); full = true; return false; });
     }
     function track(p) {
       out.push(p);
@@ -454,7 +462,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     }
     // Ask the browser to keep this site's data when the device runs short of space.
     function keep() { try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(function(p) { if (!p) return navigator.storage.persist(); }).catch(function() {}); } catch (e) {} }
-    return { init: init, get: get, set: set, remove: remove, wipe: wipe, durable: durable, info: info, keep: keep, mode: function() { return mode; }, note: function() { return note; } };
+    return { init: init, get: get, set: set, remove: remove, wipe: wipe, durable: durable, info: info, keep: keep, probe: probe, full: function() { return full; }, mode: function() { return mode; }, note: function() { return note; } };
   })();
 
   // --- Storage ---
@@ -10754,6 +10762,7 @@ function init() {
         }
       }
       if (state.fingerprint) Store.keep();
+      Store.probe();
     }, function(e) {
       console.error('[store] could not start:', e && e.message);
       var d = document.createElement('div');
@@ -11258,6 +11267,32 @@ function init() {
     if (state.initialized && !state.devicePublicKeyJwk && !state.chain.some(function(r) { return r.type === HCP.RECORD_TYPE_DEVICE; })) h += '<button class="exs-quiet" style="margin-top:24px;font-size:var(--fs-caption)" onclick="App.rsClose();App.attachOldStart()">Use HEP on another device too</button>';
     h += '</div>';
     rsShow(h, 'exdoors');
+    // v2.167.0: check there is room for the record before the person starts (see exSpaceGate).
+    Store.probe().then(function(ok) { if (!ok && _rsStack.length && _rsStack[_rsStack.length - 1].getAttribute('data-key') === 'exdoors') { rsClose(); exNoSpaceShow(); } });
+  }
+  // v2.167.0 (Michael, Nov 30, by voice): an exchange does not start on a device that cannot save it. One plain
+  // line, and an icon beside it that opens a reading sheet with the reason and what to do (the same pattern as
+  // the backup reminder). This is the only place the app speaks about saving.
+  function exSpaceGate() {
+    var was = Store.full();
+    Store.probe();
+    if (was) { exNoSpaceShow(); return false; }
+    return true;
+  }
+  function exNoSpaceShow() {
+    var h = atHead('Exchange', true, 'rsClose');
+    h += '<div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:40px;">';
+    h += '<div class="home-backup-row" style="align-items:flex-start"><button class="home-backup-warn" style="margin:-10px 0 0 -10px;flex-shrink:0" aria-label="Why this matters" onclick="App.exNoSpaceInfo()"><svg width="18" height="18"><use href="#icon-warning"/></svg></button>';
+    h += '<div class="exs-body">This device has no space left to save an exchange. Free up some space and try again.</div></div>';
+    h += '</div>';
+    rsShow(h, 'exnospace');
+  }
+  function exNoSpaceInfo() {
+    var h = atHead('No space on this device', false, 'rsClose');
+    h += '<p class="exs-body" style="margin:0 0 14px">An exchange is a very small record, a few kilobytes, far less than one photo. This device is so full that even that cannot be saved, so the exchange was not started.</p>';
+    h += '<p class="exs-body" style="margin:0 0 14px">To make room, delete something you no longer need, such as old photos, videos or apps you do not use, or move them to a computer or another device. Then tap Exchange again.</p>';
+    h += '<p class="exs-body" style="margin:0 0 14px">Your existing records are still here. Nothing has been removed.</p>';
+    rsShow(h, 'exnospaceinfo');
   }
   function exStartProviding() {
     exInitiatorRole = 'provider';
@@ -11528,6 +11563,7 @@ function init() {
   async function exBeginStart() {
     var url = getWitnessUrl();
     if (!url) { openCooperate(); return; }
+    if (!exSpaceGate()) return;
 
     exFlowActive = true;
     exConnectMode = 'start';
@@ -11592,6 +11628,7 @@ function init() {
   function exJoinExchange() {
     var url = getWitnessUrl();
     if (!url) { openCooperate(); return; }
+    if (!exSpaceGate()) return;
 
     exFlowActive = true;
     exConnectMode = 'join';
@@ -17021,8 +17058,8 @@ function init() {
       var el = document.getElementById('st-store-line'); if (!el) return;
       var acts = 0; try { acts = state.chain.filter(HCP.isAct).length; } catch (e) {}
       var t = 'Storage: ' + (o.mode === 'idb' ? 'large store' : 'small store (about 5 MB)') + (o.note ? ' (' + o.note + ')' : '') + '. This chain: ' + storeSize(o.chainChars) + ' for ' + acts + (acts === 1 ? ' exchange' : ' exchanges') + '.';
-      if (o.quota) t += ' This site uses ' + storeSize(o.usage || 0) + ' of ' + storeSize(o.quota) + ' the browser allows.';
       if (o.persisted !== null) t += ' Protected from clean-up: ' + (o.persisted ? 'yes' : 'no') + '.';
+      if (o.quota) t += ' (The whole site, app files included: ' + storeSize(o.usage || 0) + ' of ' + storeSize(o.quota) + ' the browser allows.)';
       el.textContent = t;
     }).catch(function() {});
   }
@@ -17215,7 +17252,7 @@ function init() {
   }
 
   return {
-    storeGet: function(k) { return Store.get(k); }, storeInfo: function() { return Store.info(); }, storeDurable: function() { return Store.durable(); },
+    exNoSpaceInfo, storeProbe: function() { return Store.probe(); }, storeGet: function(k) { return Store.get(k); }, storeInfo: function() { return Store.info(); }, storeDurable: function() { return Store.durable(); },
     init, setupStep, completeSetup: completeSetupWrapped, goToInstallOrPin,
     switchTab, histFilter, rsClose, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
     capturePhoto, uploadPhoto, handlePhotoFile, submitDeclarations, skipDeclarations, rangeUpdate, submitRange, skipRange, rangeNav, toggleValTag,
