@@ -1467,13 +1467,21 @@ button.exs-stack.single { cursor: pointer; }
     <div class="pin-label pin-head">Skills and qualifications</div>
     <div class="guidance pin-sub">Things you do well or are certified in. Add as many as you like, or none.</div>
     <div class="skills-section">
-      <div class="skills-list" id="setup-skills-list"></div>
       <div class="skill-add-row">
         <input type="text" id="setup-skill-input" placeholder="e.g. Carpenter, CPR certified, great cook" onkeydown="if(event.key==='Enter'){event.preventDefault();App.addSkill('setup')}">
         <button class="skill-add-btn" onclick="App.addSkill('setup')">Add</button>
       </div>
+      <div class="skills-list" id="setup-skills-list" style="margin:12px 0 0;"></div>
     </div>
-    <button class="btn btn-primary" onclick="App.setupStep('range')">Continue</button>
+    <button class="btn btn-primary" onclick="App.setupStep('profdone')">Continue</button>
+  </div>
+
+  <!-- v2.184.0: the profile is done (Michael, Dec 1, 2026: a big check, like a settled exchange) -->
+  <div id="setup-profdone" class="step" style="text-align:center;">
+    <div class="exs-settle-check" style="margin:28px auto 0;"><span class="ring"></span><svg viewBox="0 0 24 24" width="52" height="52"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="exs-settle-t1">Congratulations</div>
+    <div class="pin-label pin-head" style="margin-top:6px;">Your profile is set up</div>
+    <button class="btn btn-primary" style="margin-top:32px;" onclick="App.setupStep('range')">Continue</button>
   </div>
 
   <!-- RANGE PRIMER (single screen, replaces the 10-substep exercise) -->
