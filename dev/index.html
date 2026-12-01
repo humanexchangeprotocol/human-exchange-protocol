@@ -512,6 +512,7 @@ body.dc-drag, body.dc-drag * { cursor: grabbing !important; user-select: none; -
 #import-sheet .exs-body + .exs-body { margin-top: 10px; }
 #backup-sheet { position: fixed; top: 0; bottom: 0; left: 0; right: 0; max-width: 480px; margin: 0 auto; z-index: 300; }
 #backup-sheet .exs-body + .exs-body { margin-top: 10px; }
+#sens-why-sheet { position: fixed; top: 0; bottom: 0; left: 0; right: 0; max-width: 480px; margin: 0 auto; z-index: 300; }
 #backup-sheet .backup-steps { margin: 10px 0 0; padding-left: 22px; font-size: var(--fs-body); color: var(--text); line-height: 1.4; }
 #backup-sheet .backup-steps li + li { margin-top: 6px; }
 .dc-note { margin-top: 20px; }
@@ -1571,7 +1572,19 @@ button.exs-stack.single { cursor: pointer; }
       </div>
     </div>
     <div class="photo-note">Both are optional. You can change them in Settings.</div>
+    <button class="photo-link" onclick="document.getElementById('sens-why-sheet').hidden=false">Why turn these on?</button>
     <div class="setup-foot"><button class="btn btn-primary" onclick="App.submitSensors()">Continue</button></div>
+    <!-- v2.191.0 (Michael, Dec 1): a reading sheet (DESIGN rule 2: no action of its own) saying what each switch is for. -->
+    <div class="exs-sheet mc-sheet" id="sens-why-sheet" hidden style="text-align:left">
+      <div class="exs-sheet-head"><div class="exs-h">Why turn these on?</div><button class="exs-x" aria-label="Close" onclick="document.getElementById('sens-why-sheet').hidden=true">&#215;</button></div>
+      <div class="exs-cap mc-group">Location</div>
+      <p class="exs-body">Each exchange notes where the two phones were. From that, HEP draws your reach: how far your exchanges go, as rings of distance. There is no map and no direction.</p>
+      <p class="exs-body">Reach shows the shape of the community you work with, without saying anything else about you. It is drawn on your own phone, for you.</p>
+      <p class="exs-body">The person you exchange with receives where your phone was for that exchange, so their reach can be drawn too. No server sees it.</p>
+      <div class="exs-cap mc-group">Motion</div>
+      <p class="exs-body">A phone in a person's hand moves in small ways. With motion on, each exchange carries a trace of that movement, one of the signs that a person was holding the phone.</p>
+      <p class="exs-body">With it off, nothing breaks. That sign is simply missing from your record.</p>
+    </div>
   </div>
 
   <!-- GENERATING -->
