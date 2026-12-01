@@ -714,7 +714,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
     var profAt = ['photo', 'name', 'declarations', 'skills', 'profdone'].indexOf(step);
-    var plainStep = step === 'sensors'; // v2.190.0: the sensors step takes the same frame (thin header, pinned button), without the profile bar
+    var plainStep = step === 'sensors' || step === 'generating'; // v2.190.0: the sensors step takes the same frame (thin header, pinned button), without the profile bar
     document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || profAt >= 0 || plainStep);
     document.getElementById('setup').classList.toggle('prof', profAt >= 0 || plainStep);
     var profEl = document.getElementById('setup-prof');
@@ -1210,7 +1210,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       checkPendingInvite();
       return;
     }
-    setupStep('done');
+    // v2.192.0 (Michael, Dec 1: the success screen "should most probably not exist... you just go
+    // to the home screen at that point"): setup ends on Home. The old Done screen's three choices
+    // are already there: the Exchange button, and the line into Getting started.
+    completeSetupWrapped();
   }
   function completeSetup() { showScreen('home'); refreshHome(); showPendingUpdateBanner(); checkPingOnOpen(); handleIncomingPayload(); } // v2.159.0: a scan link that arrived before the chain existed is handled now, not swallowed
 
@@ -3306,7 +3309,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (!hero) return;
     var b = document.createElement('div');
     b.id = 'home-start-line'; b.className = 'home-backup';
-    b.innerHTML = '<div class="exs-cap" style="text-align:center">' + (r === 0 ? 'New to HEP? ' + n + ' short lessons show how it works.' : 'Getting started: ' + r + ' of ' + n + ' lessons read') + '</div>' +
+    b.innerHTML = '<div class="exs-cap" style="text-align:center">' + (r === 0 ? 'A few things are worth learning when you have a moment.' : 'Getting started: ' + r + ' of ' + n + ' lessons read') + '</div>' +
       '<button class="exs-save" onclick="App.lrOpenFromHome()">' + (r === 0 ? 'Getting started' : 'Continue') + '</button>';
     hero.appendChild(b);
   }
