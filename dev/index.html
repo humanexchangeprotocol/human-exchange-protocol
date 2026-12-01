@@ -713,6 +713,9 @@ textarea.exs-box-in { min-height: 72px; resize: vertical; line-height: 1.45; }
 .setup-foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 12px 24px calc(12px + var(--safe-bottom)); background: var(--bg); border-top: 1px solid var(--border); }
 .setup-foot .btn { display: block; max-width: 380px; margin: 0 auto; }
 #setup.prof { padding-bottom: calc(110px + var(--safe-bottom)); }
+.setup-req { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: -8px; }
+.setup-req.warn { color: var(--red); font-weight: 600; }
+.setup-foot .btn.off { opacity: 0.4; }
 .photo-note { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: 10px; line-height: 1.4; }
 .photo-link { background: none; border: none; color: var(--accent); font-size: var(--fs-label); padding: 8px 4px; cursor: pointer; font-family: inherit; }
 .photo-btn { padding: 8px 16px; background: var(--bg-input); color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-label); }
@@ -1461,7 +1464,8 @@ button.exs-stack.single { cursor: pointer; }
     <div class="field">
       <input type="text" id="setup-name-input" oninput="App.setupFootSync()" placeholder="Your name" autocomplete="off" autocapitalize="words" style="text-align:center; font-size: var(--fs-title);">
     </div>
-    <div class="setup-foot"><button id="setup-name-go" class="btn btn-secondary" onclick="App.setupStep('declarations')">Skip</button></div>
+    <div class="setup-req" id="setup-name-req">Required</div>
+    <div class="setup-foot"><button id="setup-name-go" class="btn btn-primary" onclick="App.setupNameNext()">Continue</button></div>
   </div>
 
   <!-- ABOUT, then SKILLS: two short steps (Michael, Dec 1, 2026: one question about you, then skills as its own step) -->

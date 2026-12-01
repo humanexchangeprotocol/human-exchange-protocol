@@ -672,11 +672,25 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       declarations: !!(document.getElementById('setup-about').value || '').trim(),
       skills: (skillList('setup') || []).length > 0
     };
+    // The name is required (Michael, Dec 1, 2026): its button is always Continue, dimmed until a name is typed.
+    var nb = document.getElementById('setup-name-go'), nr = document.getElementById('setup-name-req');
+    if (nb) nb.classList.toggle('off', !has.name);
+    if (nr && has.name) nr.classList.remove('warn');
+    delete has.name;
     Object.keys(has).forEach(function(k) {
       var b = document.getElementById('setup-' + k + '-go'); if (!b) return;
       b.textContent = has[k] ? 'Continue' : 'Skip';
       b.className = 'btn ' + (has[k] ? 'btn-primary' : 'btn-secondary');
     });
+  }
+
+  function setupNameNext() {
+    var inp = document.getElementById('setup-name-input');
+    if (!(inp.value || '').trim()) {
+      var nr = document.getElementById('setup-name-req'); if (nr) nr.classList.add('warn');
+      inp.focus(); return;
+    }
+    setupStep('declarations');
   }
 
   // The profile as just entered, shown back to the person at the end of the profile steps
@@ -18173,7 +18187,7 @@ function init() {
     toggleOperatorSurface, openAddWitnessModal, verifyAndAddWitness, confirmRemoveWitness,
     exportBackup: bkOpenHome, recOpen, recOpenHome, recSyncHome, recBackupInline, bkSavedSheet, recClose, recDev, recBkOpen, bkOpenHome, recBackup, faqOpen, importBackup: importBackupAction, handleImportFile, openBackupInfo, closeBackupInfo, closeImportSheet, importChooseFile, importBackUpFirst,
     changePIN, installFromSettings, forceUpdate, dismissUpdateBanner, deleteChain, closeModal,
-    installApp, dismissInstall, skipInstallFirst, copyAppAddress, welcomeInstallAdded, renderWelcomeInstall, setupFootSync,
+    installApp, dismissInstall, skipInstallFirst, copyAppAddress, welcomeInstallAdded, renderWelcomeInstall, setupFootSync, setupNameNext,
   };
 })();
 
