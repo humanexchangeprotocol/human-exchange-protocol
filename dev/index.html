@@ -2416,16 +2416,11 @@ button.exs-stack.single { cursor: pointer; }
       <button class="modal-close" onclick="App.closeModal('share')"><svg class="icon icon-lg"><use href="#icon-x"/></svg></button>
     </div>
     <div class="modal-body">
-      <p style="font-size: var(--fs-label); color:var(--text-dim); margin-bottom:20px; line-height:1.5;">Share the Human Exchange Protocol with someone. They'll be able to install it on their phone and get started.</p>
+      <p style="font-size: var(--fs-label); color:var(--text-dim); margin-bottom:20px; line-height:1.5;">Send someone this link, or let them scan the code. It opens the install page, which shows the steps for their phone. Once they are set up, the two of you can start an exchange.</p>
       <div class="share-url" id="share-url"></div>
       <div class="qr-container"><canvas id="share-qr"></canvas></div>
       <button class="btn btn-primary" onclick="App.copyShareLink()">Copy Link</button>
       <button class="btn btn-secondary" onclick="App.shareViaSystem()">Share</button>
-      <div style="margin-top:20px; padding-top:16px; border-top:1px solid var(--border);">
-        <p style="font-size: var(--fs-label); color:var(--text-dim); margin-bottom:12px; line-height:1.5;">Want to introduce them with a guided first exchange? Send the link below instead. It includes your identity so they can practice with you.</p>
-        <div class="share-url" id="share-url-ref"></div>
-        <button class="btn btn-secondary" onclick="App.copyShareLinkRef()">Copy Introduction Link</button>
-      </div>
     </div>
   </div>
 </div>

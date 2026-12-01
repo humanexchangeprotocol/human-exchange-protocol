@@ -3074,10 +3074,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function inviteViaText() {
-    const url = appendWitnessSuggestionsToShareUrl(getAppBase());
-    const msg = 'Try the Human Exchange Protocol \u2014 record your cooperative acts. ' + url;
+    const url = getShareLink();
+    const msg = 'Install HEP, the Human Exchange Protocol: ' + url;
     if (navigator.share) { navigator.share({ title: 'Human Exchange Protocol', text: msg }).catch(() => {}); }
-    else { navigator.clipboard.writeText(msg).then(() => toast('Link copied \u2014 paste in a message')).catch(() => toast('Could not copy')); }
+    else { navigator.clipboard.writeText(msg).then(() => toast('Link copied. Paste it in a message.')).catch(() => toast('Could not copy')); }
   }
 
   function inviteViaQR() { openShare(); }
@@ -3621,7 +3621,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       html += '<p>As you cooperate with people, your acts will appear here. Each one can be reused with a single tap.</p>';
       html += '<button class="btn btn-primary" onclick="App.coopNewAct()">Start your first act</button>';
       html += '<button class="coop-receive-btn" style="margin-top:12px;" onclick="App.coopReceiveProposal()">Receive a proposal</button>';
-      html += '<button class="coop-receive-btn" style="margin-top:8px;" onclick="App.closeModal(\'cooperate\'); App.openInvite()">Invite someone new</button>';
+      html += '<button class="coop-receive-btn" style="margin-top:8px;" onclick="App.shareApp()">Share HEP with someone new</button>';
       html += '</div>';
       body.innerHTML = html;
       showModal('cooperate');
@@ -3693,8 +3693,8 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const inviteBtn = document.createElement('button');
     inviteBtn.className = 'coop-receive-btn';
     inviteBtn.style.marginTop = '8px';
-    inviteBtn.textContent = 'Invite someone new';
-    inviteBtn.addEventListener('click', () => { closeModal('cooperate'); openInvite(); });
+    inviteBtn.textContent = 'Share HEP with someone new';
+    inviteBtn.addEventListener('click', () => { shareApp(); });
     body.appendChild(inviteBtn);
 
     // Reusable acts below
@@ -9626,25 +9626,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // --- Share / Onboarding ---
   function openShare() {
     showModal('share');
-    const baseUrl = appendWitnessSuggestionsToShareUrl(getAppBase());
-    const refUrl = appendWitnessSuggestionsToShareUrl(getAppBase() + '?ref=' + state.fingerprint);
+    const baseUrl = getShareLink();
     document.getElementById('share-url').textContent = baseUrl;
-    document.getElementById('share-url-ref').textContent = refUrl;
     try { QR.generate(baseUrl, document.getElementById('share-qr'), 280); } catch(e) {}
   }
 
   function copyShareLink() {
-    navigator.clipboard.writeText(appendWitnessSuggestionsToShareUrl(getAppBase())).then(() => toast('Link copied')).catch(() => toast('Could not copy'));
+    navigator.clipboard.writeText(getShareLink()).then(() => toast('Link copied')).catch(() => toast('Could not copy'));
   }
 
-  function copyShareLinkRef() {
-    const url = appendWitnessSuggestionsToShareUrl(getAppBase() + '?ref=' + state.fingerprint);
-    navigator.clipboard.writeText(url).then(() => toast('Introduction link copied')).catch(() => toast('Could not copy'));
-  }
+  // v2.188.0: the introduction link (it carried this chain's fingerprint) is retired; one link only.
+  function copyShareLinkRef() { copyShareLink(); }
 
   function shareViaSystem() {
     if (navigator.share) {
-      navigator.share({ title: 'Human Exchange Protocol', text: 'Record your cooperative acts. The value trust creates.', url: appendWitnessSuggestionsToShareUrl(getAppBase()) }).catch(() => {});
+      navigator.share({ title: 'Human Exchange Protocol', text: 'Install HEP, the Human Exchange Protocol.', url: getShareLink() }).catch(() => {});
     } else { copyShareLink(); }
   }
 
@@ -10780,15 +10776,29 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     return CANONICAL_APP_URL;
   }
 
+  // v2.188.0 (Michael, Dec 1): every share is the same door. A link, a text or a scanned code
+  // all open the website's install page, which reads the device and shows its steps, exactly as
+  // if the person had gone to the website themselves. The link carries nothing: no exchange, no
+  // code, no fingerprint, no server list. A first exchange starts the ordinary way, after setup.
+  var INSTALL_PAGE_URL = 'https://humanexchangeprotocol.org/install.php';
+  function getShareLink() {
+    return INSTALL_PAGE_URL + (window.location.pathname.indexOf('/dev/') === 0 ? '?v=dev' : '');
+  }
+  // Every old "invite" button lands here: the Share screen.
+  function shareApp() {
+    try { closeModal('cooperate'); } catch (_) {}
+    try { if (document.getElementById('exchange-overlay').classList.contains('active')) closeExchange(); } catch (_) {}
+    setTimeout(function() { switchTab('share'); }, 150);
+  }
+
   function b64Encode(str) { return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function b64Decode(str) { str = str.replace(/-/g, '+').replace(/_/g, '/'); while (str.length % 4) str += '='; return atob(str); }
 
   function checkReferral() {
     const params = new URLSearchParams(window.location.search);
     const ref = params.get('ref');
-    if (ref && ref.length === 16) {
-      state.referrer = ref;
-    }
+    // v2.188.0 (Michael, Dec 1): the introduction link is retired; an old one is ignored.
+    if (ref) console.log('[share] old introduction link ignored (retired in v2.188.0)');
     // v2.145.0 (Michael, Oct 15): the QR and offline exchange links (hs, cf, st) are
     // retired until the path is rebuilt to the session standard (registry, Component 1:
     // signatures checked, key bound to fingerprint, act hash and both signatures carried,
@@ -10822,22 +10832,14 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // reference. Persist it immediately -- the URL is stripped below,
     // and for a brand-new person redemption happens minutes from now,
     // at onboarding completion. One pending invite; a newer scan wins.
+    // v2.188.0 (Michael, Dec 1: "remove the pass along an exchange in a person's first
+    // transaction"): an invite link no longer carries an exchange. An old one is ignored, and
+    // one that was waiting on this device is dropped. A person sets up first; the exchange
+    // starts the ordinary way afterwards. (An exchange already redeemed and under way is
+    // left alone: REDEEMED_INVITE_KEY.)
     const pi = params.get('pi');
-    if (pi && /^[ACDEFGHJKMNPQRTUVWXYZ]{10}$/.test(pi)) {
-      try {
-        const pw = b64Decode(params.get('pw') || '');
-        if (/^https?:\/\//i.test(pw)) {
-          localStorage.setItem(PENDING_INVITE_KEY, JSON.stringify({
-            pi: pi,
-            pw: pw.trim().replace(/\/+$/, ''),
-            pf: (params.get('pf') || '').trim(),
-            pn: (params.get('pn') || '').trim().slice(0, 80),
-            ts: Date.now(),
-          }));
-          console.log('[invite] Pending invite stored for pipe ' + pi);
-        }
-      } catch(e) { console.log('[invite] Could not parse invite cargo:', e.message); }
-    }
+    if (pi) console.log('[invite] old invite link ignored (retired in v2.188.0)');
+    try { localStorage.removeItem(PENDING_INVITE_KEY); } catch (_) {}
     // Clean URL without reload
     // v2.145.2: hs, cf and st were removed with the retired links; this line still read them and threw at every load.
     if (ref || cv || hw || pi || params.get('hs') || params.get('cf') || params.get('st') || params.get('o1') || params.get('o2') || params.get('o3')) {
@@ -11708,20 +11710,9 @@ function init() {
   // Start screen invite buttons. Interim: they open the existing invite
   // pipe, which carries its own code; unifying it with the Start code is
   // an open question for Michael.
-  function exInviteQR() {
-    closeExchange();
-    setTimeout(function() { openInvite(); }, 150);
-  }
-  async function exSendInvite() {
-    closeExchange();
-    openInvite();
-    try { await createInvitePipe('single'); } catch(_) {}
-    var open = loadOpenPipe();
-    if (!open || !open.inviteUrl) return;
-    var msg = 'Join me on the Human Exchange Protocol: ' + open.inviteUrl;
-    if (navigator.share) { navigator.share({ title: 'Human Exchange Protocol', text: msg }).catch(function() {}); }
-    else if (navigator.clipboard) { navigator.clipboard.writeText(open.inviteUrl).then(function() { toast('Invite link copied'); }).catch(function() {}); }
-  }
+  // v2.188.0: these opened an invite that carried the exchange; both now open Share.
+  function exInviteQR() { shareApp(); }
+  function exSendInvite() { shareApp(); }
 
   // === OFFLINE CODES: THREE SCANS, COUNTERSIGNED (v2.146.0, Michael Oct 15, registry Component 1) ===
   // No server reachable: the two phones show each other screens. Scan 1 carries the offer
@@ -12455,8 +12446,7 @@ function init() {
     html += '<div style="height:30px"></div>';
     html += '<div class="exs-wait"><i></i><span>Waiting for them to join</span></div>';
     html += '<div class="exs-grow"></div>';
-    html += '<button class="btn btn-secondary" style="width:100%;" onclick="App.exInviteQR()">Invite QR</button>';
-    html += '<button class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="App.exSendInvite()">Send invite</button>';
+    html += '<button class="exs-quiet" style="width:100%;" onclick="App.shareApp()">They need the app first? Share HEP</button>';
     document.getElementById('ex-connect-content').innerHTML = html;
 
     // Post to server immediately
@@ -16168,21 +16158,18 @@ function init() {
   function renderShareTab() {
     var el = document.getElementById('tab-share-content');
     if (!el) return;
-    var baseUrl = appendWitnessSuggestionsToShareUrl(getAppBase());
-    var refUrl = appendWitnessSuggestionsToShareUrl(getAppBase() + '?ref=' + state.fingerprint);
+    var baseUrl = getShareLink();
 
     // v2.130.0 (Michael, Oct 6 walk: Share was not on the design standard). A reading screen: title, plain
     // rows of text left-aligned, the code drawn in the middle, one primary action; no cards, no capitals.
     var html = '<div class="exs-sheet-head" style="position:static;margin:0;padding:6px 0 10px;background:none"><div class="exs-h">Share HEP</div></div>';
-    html += '<p class="exs-body" style="margin:0 0 18px">Let someone scan this code, or send them the link. They open it and HEP is on their phone.</p>';
+    html += '<p class="exs-body" style="margin:0 0 18px">Let someone scan this code, or send them the link. It opens the install page, which shows the steps for their phone.</p>';
     html += '<div class="qr-container" style="display:flex; justify-content:center; margin:0 0 18px;"><canvas id="share-tab-qr"></canvas></div>';
     html += '<div class="exs-cap" style="margin-bottom:6px">The link</div>';
     html += '<div class="share-url" id="share-tab-url" style="margin-bottom:16px;word-break:break-all;">' + esc(baseUrl) + '</div>';
     html += '<button class="btn btn-primary" style="width:100%; margin-bottom:6px;" onclick="App.shareViaSystem()">Share the link</button>';
     html += '<button class="exs-quiet" style="width:100%;" onclick="App.copyShareLink()">Copy link</button>';
-    html += '<div class="exs-cap mc-group">Introduce them with a first exchange</div>';
-    html += '<p class="exs-body" style="margin:0 0 12px">This link carries who you are, so their first exchange can be with you while they learn how it works.</p>';
-    html += '<button class="exs-quiet" style="width:100%;" onclick="App.copyShareLinkRef()">Copy introduction link</button>';
+    html += '<p class="exs-body" style="margin:18px 0 0">Once they are set up, the two of you can start an exchange.</p>';
 
     el.innerHTML = html;
 
@@ -18074,8 +18061,8 @@ function init() {
     html += '<div class="exs-door-sub">You show a code, they enter it.</div>';
     html += '<button class="exs-door" onclick="App.exJoinExchange()">Join</button>';
     html += '<div class="exs-door-sub">They show a code, you enter it.</div>';
-    html += '<button class="exs-door" onclick="App.closeModal(\'exchange\'); App.openInvite()">Invite</button>';
-    html += '<div class="exs-door-sub">Send a link to someone who is not here.</div>';
+    html += '<button class="exs-door" onclick="App.shareApp()">Share HEP</button>';
+    html += '<div class="exs-door-sub">They need the app first. Send them the link.</div>';
     html += '<div class="exs-grow"></div>';
     html += '<button class="exs-quiet" onclick="App.closeExchange()">Not now</button>';
     document.getElementById('ex-connect-content').innerHTML = html;
@@ -18175,7 +18162,7 @@ function init() {
     openWallet, mcOpen, mcClose, mcWaveMode, mcWaveIv, mcPeopleIv, openRecentActs, filterRecentActs,
     openPending, deletePendingItem, deleteAllPending, resumePending, clearPrefill,
     togglePasteMode, inviteViaText, inviteViaQR,
-    openShare, copyShareLink, copyShareLinkRef, shareViaSystem, openInvite, closeInvitePipe, invitePipeConnect, createInvitePipe, roomStartExchange, roomBackToQueue, inviteStartFresh,
+    openShare, shareApp, copyShareLink, copyShareLinkRef, shareViaSystem, openInvite, closeInvitePipe, invitePipeConnect, createInvitePipe, roomStartExchange, roomBackToQueue, inviteStartFresh,
     openLearn, learnOpen, learnBack, learnPrev, learnNext, calUpdate,
     openLessonTile, lessonClose, lessonNext, lessonPrev,
     openDeclarationsEdit, closeDeclarationsEdit, openLearnFromAccount, openStanding, stOpen, acPreview, acPList, secOpen, ofOpen, ofEdit, ofPrice, ofTimeUnit, ofUnitField, ofSave, ofRemove, ofPick, ofPickSet, ofPickDecl, exQtyInput, exQtyDone, pkEdit, pkFromList, pkAddItem, pkLine, pkLineTot, pkLineSave, pkLineRemove, pkSave, pkRemove, secSignals, sigAll, sigOne, sigTech, lrOpenModule, lrOpenLesson, lrNext, lrBack, lrContinue, dcOpenCV, dcCloseCV, dcOpenPreview, dcOpenPList, dcCloseSheet, editCapturePhoto, editUploadPhoto, handleEditPhotoFile, saveDeclarationsEdit,
