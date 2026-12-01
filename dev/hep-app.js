@@ -11336,7 +11336,8 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     dots: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>',
     share: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3.5"/><path d="M8 7l4-4 4 4"/><path d="M8 10.5H6.5a1.5 1.5 0 0 0-1.5 1.5v7a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>',
     plus: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg>',
-    add: '<span style="font-weight:600; font-size:var(--fs-caption);">Add</span>'
+    add: '<span style="font-weight:600; font-size:var(--fs-caption);">Add</span>',
+    hep: '<span style="font-weight:700; font-size:11px; letter-spacing:0.5px;">HEP</span>'
   };
   function safariMajorVersion() {
     if (PREVIEW) return PREVIEW.safari;
@@ -11353,15 +11354,19 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const row = (n, icon, text, small) => '<div class="wi-row"><span class="wi-n">' + n + '</span><span class="wi-ic">' + WI_ICONS[icon] + '</span><span class="wi-tx">' + text + (small ? '<span class="wi-sm">' + small + '</span>' : '') + '</span></div>';
     const v = safariMajorVersion();
     let rows;
+    // Wording checked against current how-to pages (Dec 1, 2026): the list has to be scrolled to reach
+    // Add to Home Screen, Add sits at the top right, and after Add the device goes to its Home Screen
+    // by itself, so what to do next is said here, before the person leaves this page.
+    const last = (n) => row(n, 'hep', 'Open <strong>HEP</strong> from its new icon', 'Your device goes to the Home Screen. Tap HEP there.');
     if (v && v < 26) {
       rows = row(1, 'share', 'Tap <strong>Share</strong>', 'At the bottom of the screen.') +
         row(2, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Scroll down the list to find it.') +
-        row(3, 'add', 'Tap <strong>Add</strong>');
+        row(3, 'add', 'Tap <strong>Add</strong>', 'At the top right.') + last(4);
     } else {
-      rows = row(1, 'dots', 'Tap the <strong>three dots</strong>', 'Beside the address bar.') +
+      rows = row(1, 'dots', 'Tap the <strong>three dots</strong>', 'Beside the address bar. If you already see Share, go to step 2.') +
         row(2, 'share', 'Tap <strong>Share</strong>') +
-        row(3, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Leave "Open as Web App" on.') +
-        row(4, 'add', 'Tap <strong>Add</strong>');
+        row(3, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Scroll down the list to find it.') +
+        row(4, 'add', 'Tap <strong>Add</strong>', 'At the top right. Leave "Open as Web App" on.') + last(5);
     }
     return rows;
   }
