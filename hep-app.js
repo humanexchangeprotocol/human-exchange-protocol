@@ -3127,7 +3127,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // record is not final. No pill: there is no action yet (the one-scan wrap-up is a later build); the
   // line opens the record (one) or the history (several). Dim text, never red (rule 8: red never touches
   // a record or a person).
-  function waitingActs() { return exActs().filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r); }); }
+  // v2.173.0 (Michael, Nov 30): a person can take an unfinished exchange off their list when they know
+  // it will never be finished, so Home is not a standing list of things they will not act on. The record
+  // itself stays where it is, in the signed chain and in the full history, still not final and still
+  // counting for nothing: taking it out of the chain would break the chain, and the other phone may hold
+  // its half. Kept on this device only (settings), keyed by the act hash.
+  function waitingAside(r) { var a = state.settings && state.settings.waitingAside; return !!(a && r && r.actHash && a[r.actHash]); }
+  function waitingActs() { return exActs().filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r) && !waitingAside(x.r); }); }
+  function exWaitingAside(i, on) {
+    var x = exActs()[i]; if (!x || !x.r.actHash) return;
+    if (!state.settings.waitingAside) state.settings.waitingAside = {};
+    if (on) state.settings.waitingAside[x.r.actHash] = Date.now(); else delete state.settings.waitingAside[x.r.actHash];
+    save();
+    rsClose(); exListRefresh(); try { refreshHome(); } catch (_) {}
+    toast(on ? 'Removed from your list. It stays in your history.' : 'Back on your list');
+  }
   function renderHomeWaitingLine() {
     var existing = document.getElementById('home-waiting-line');
     if (existing) existing.remove();
@@ -3144,7 +3158,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
           '<p class="mc-link" style="margin:0"><a href="#" onclick="App.exDetailOpen(' + W[0].i + ');return false">See the record</a></p>';
     } else {
       h = '<div class="exs-cap" style="text-align:center">' + W.length + ' exchanges are not final yet.<br>Start an exchange with the other person when you\u2019re together and it will finish on its own.</div>' +
-          '<p class="mc-link" style="margin:0"><a href="#" onclick="App.exListOpen();return false">See the records</a></p>';
+          '<p class="mc-link" style="margin:0"><a href="#" onclick="App.exWaitingOpen();return false">See the records</a></p>';
     }
     b.innerHTML = h;
     hero.appendChild(b);
@@ -11219,21 +11233,82 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     if (isStandalone) return 'installed';
     if (/iPad|iPhone|iPod/.test(ua) && !window.MSStream) return 'ios';
+    // An iPad reports itself as a Mac; a Mac with a touch screen is an iPad.
+    if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return 'ios';
     if (/Android/.test(ua)) return 'android';
     return 'desktop';
   }
 
-  // Populates the install-first instructions block based on the user's platform.
+  // On an iPhone or iPad: is this Safari, or a browser we can name that is not?
+  // Returns '' for Safari (or anything that looks exactly like it), else a name.
+  function iosOtherBrowserName() {
+    const ua = navigator.userAgent;
+    if (/FBAN|FBAV|FB_IAB/.test(ua)) return 'Facebook';
+    if (/Instagram/.test(ua)) return 'Instagram';
+    if (/LinkedInApp/.test(ua)) return 'LinkedIn';
+    if (/DuckDuckGo/i.test(ua)) return 'DuckDuckGo';
+    if (/CriOS/.test(ua)) return 'Chrome';
+    if (/FxiOS/.test(ua)) return 'Firefox';
+    if (/EdgiOS/.test(ua)) return 'Edge';
+    if (/OPiOS|OPT\//.test(ua)) return 'Opera';
+    return '';
+  }
+
+  // The address of this app with nothing else on it (no invite, no query).
+  function plainAppAddress() { return location.origin + location.pathname; }
+
+  function copyAppAddress(btn) {
+    const a = plainAppAddress();
+    const done = () => { if (btn) btn.textContent = 'Link copied'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(a).then(done, () => { window.prompt('Copy this link', a); });
+    } else { window.prompt('Copy this link', a); }
+  }
+
+  // Populates the install-first step for this device. The words mirror the
+  // website's install page (install.php), so a person sees the same steps on
+  // both. On an iPhone or iPad the step has no way past it: a chain made in
+  // the browser tab is not in the installed icon (ruled Nov 30, 2026).
   function renderInstallInstructions() {
     const el = document.getElementById('install-instructions');
     if (!el) return;
     const platform = detectInstallPlatform();
+    const title = document.getElementById('install-first-title');
+    const why = document.getElementById('install-first-why');
+    const skip = document.getElementById('install-first-skip');
+    const imp = document.getElementById('install-first-import');
+    const ol = (items) => '<ol style="margin:0 0 0 20px; padding:0;">' + items.map(i => '<li style="margin-bottom:8px;">' + i + '</li>').join('') + '</ol>';
     if (platform === 'ios') {
-      el.innerHTML = '<strong>iPhone or iPad:</strong> Tap the <strong>Share</strong> button at the bottom of your screen, then tap <strong>"Add to Home Screen."</strong> Once installed, open HEP from your home screen and start setup there.';
+      const other = iosOtherBrowserName();
+      if (title) title.textContent = other ? 'First, open this in Safari' : 'Save HEP to your Home Screen first';
+      if (why) why.textContent = 'Your record is kept only on this device, inside the HEP icon. A record started here in the browser would not be in the icon. So save HEP first, then open it from the icon and start there.';
+      if (skip) skip.style.display = 'none';
+      if (imp) imp.style.display = 'none';
+      if (other) {
+        el.innerHTML = '<p style="margin:0 0 12px 0;">You are in ' + other + '. On an iPhone or iPad, HEP is saved from Safari.</p>' +
+          '<a class="btn" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
+          '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:8px;" onclick="App.copyAppAddress(this)">Copy link</button>' +
+          '<p style="margin:8px 0 0 0; color:var(--text-dim);">If the button does nothing, tap Copy link and paste it in Safari.</p>';
+      } else {
+        el.innerHTML = ol([
+          'Tap the <strong>Share</strong> button (the square with an arrow pointing up).',
+          'Scroll down and tap <strong>Add to Home Screen</strong>. If you see a switch called "Open as Web App", leave it on.',
+          'Tap <strong>Add</strong>.',
+          'Close Safari. Open HEP from the new icon on your Home Screen, and start there.'
+        ]) + '<p style="margin:8px 0 0 0; color:var(--text-dim);">No "Add to Home Screen" in the list? Then this is not Safari. Copy the link, open Safari, and paste it there.</p>' +
+          '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:4px;" onclick="App.copyAppAddress(this)">Copy link</button>';
+      }
     } else if (platform === 'android') {
-      el.innerHTML = '<strong>Android:</strong> Open your browser menu (the three dots), then tap <strong>"Install app"</strong> or <strong>"Add to Home screen."</strong> Once installed, open HEP from your home screen and start setup there.';
+      el.innerHTML = ol([
+        'Tap the three dots at the top of your browser.',
+        'Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.',
+        'Open HEP from its icon, and start there.'
+      ]);
     } else {
-      el.innerHTML = '<strong>Desktop:</strong> Look for an install icon in your address bar, or open your browser menu and find <strong>"Install Human Exchange Protocol."</strong> If your browser does not offer install, you can continue in the browser instead.';
+      el.innerHTML = ol([
+        'Click the install icon in the address bar, or open the browser menu and choose <strong>Install</strong>. In Safari on a Mac, click <strong>File</strong>, then <strong>Add to Dock</strong>.',
+        'Open HEP from its own icon, and start there.'
+      ]) + '<p style="margin:8px 0 0 0; color:var(--text-dim);">If your browser does not offer this, you can continue in the browser instead.</p>';
     }
   }
 
@@ -11245,7 +11320,9 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // exchange, not before.
     if (inviteOnboardingActive()) { setupStep('pin'); return; }
     const platform = detectInstallPlatform();
-    if (platform === 'installed' || localStorage.getItem('hcp_dev_skip_install')) {
+    // On an iPhone or iPad an earlier "continue in browser" choice no longer
+    // opens the way: the tab does not create a chain (ruled Nov 30, 2026).
+    if (platform === 'installed' || (platform !== 'ios' && localStorage.getItem('hcp_dev_skip_install'))) {
       setupStep('pin');
     } else {
       document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
@@ -11256,12 +11333,9 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   function skipInstallFirst() {
     // iPhone/iPad: the browser and the installed app are separate storage
-    // boxes. Anything created here does not carry over on install. Warn
-    // plainly before letting an iOS user proceed in the browser.
-    if (detectInstallPlatform() === 'ios') {
-      var ok = window.confirm('On iPhone, anything you create in the browser stays in the browser. When you install HEP later, you will start fresh unless you export a backup first. Continue in the browser only if you are just looking.');
-      if (!ok) return;
-    }
+    // boxes, so there is no continuing in the browser there. The button is
+    // hidden on those devices; this guard is for anything that calls it anyway.
+    if (detectInstallPlatform() === 'ios') return;
     localStorage.setItem('hcp_dev_skip_install', '1');
     setupStep('pin');
   }
@@ -17333,7 +17407,8 @@ function init() {
   }
   function exFiltered() {
     var L = exActs();
-    if (_exF.dir !== 'all') L = L.filter(function(x) { return x.r.energyState === _exF.dir; });
+    if (_exF.dir === 'waiting') L = L.filter(function(x) { return x.r.type !== HCP.RECORD_TYPE_REPAIR && !HCP.isFinal(x.r) && !waitingAside(x.r); }); // v2.172.0
+    else if (_exF.dir !== 'all') L = L.filter(function(x) { return x.r.energyState === _exF.dir; });
     if (_exF.kind === '__pk') L = L.filter(function(x) { return exHasPackage(x.r); });
     else if (_exF.kind) L = L.filter(function(x) { return exKindKey(x.r.category) === _exF.kind; });
     L.sort(function(a, b) { var d = new Date(a.r.timestamp) - new Date(b.r.timestamp); return (d || a.i - b.i) * (_exF.order === 'new' ? -1 : 1); });
@@ -17341,7 +17416,6 @@ function init() {
   }
   function exFilterWords() {
     var w = [];
-    if (_exF.dir === 'provided') w.push('Provided'); else if (_exF.dir === 'received') w.push('Received');
     if (_exF.kind) { var k = exKinds().filter(function(x) { return x.key === _exF.kind; })[0]; if (k) w.push(k.label); }
     w.push(_exF.order === 'new' ? 'Newest first' : 'Oldest first');
     return w.join(' \u00b7 ');
@@ -17349,7 +17423,15 @@ function init() {
   function exListHTML() {
     var all = exActs();
     if (!all.length) return '<p class="exs-body" style="margin-top:12px">Your first exchange will appear here.</p>';
-    var h = '<div class="exs-caprow" style="margin:2px 0 4px"><span class="exs-cap">' + esc(exFilterWords()) + '</span><button class="mc-add" style="margin:0" onclick="App.exFilterOpen()"><svg width="18" height="18"><use href="#icon-filter"/></svg>Filter</button></div>';
+    // v2.172.0 (Michael, Nov 30): what the list shows is chosen at the top, in view: everything, received,
+    // provided, or the exchanges that are not final yet (with their count). Before, the unfinished ones
+    // could only be found by a faint caption somewhere in the whole history.
+    var nW = waitingActs().length;
+    if (_exF.dir === 'waiting' && !nW) _exF.dir = 'all';
+    var pill = function(k, label) { return '<button style="flex:1 1 auto;white-space:nowrap;padding:0 8px" aria-pressed="' + (_exF.dir === k) + '" onclick="App.exFilterSet(\'dir\',\'' + k + '\')">' + label + '</button>'; };
+    var h = '<div class="mc-seg" id="exl-show" style="margin:4px 0 10px">' + pill('all', 'All') + pill('received', 'Received') + pill('provided', 'Provided') + (nW ? pill('waiting', 'Not final (' + nW + ')') : '') + '</div>';
+    if (_exF.dir === 'waiting') h += '<p class="exs-cap" style="margin:0 0 8px">You both signed these, but this device never heard that the other one saved it. They count for nothing until they are finished. Open one to finish it with that person.</p>';
+    h += '<div class="exs-caprow" style="margin:2px 0 4px"><span class="exs-cap">' + esc(exFilterWords()) + '</span><button class="mc-add" style="margin:0" onclick="App.exFilterOpen()"><svg width="18" height="18"><use href="#icon-filter"/></svg>Filter</button></div>';
     var L = exFiltered();
     if (!L.length) return h + '<p class="exs-cap" style="margin-top:16px">Nothing matches. Change the filter to see more.</p>';
     var lastMonth = '';
@@ -17361,7 +17443,7 @@ function init() {
       var name = state.settings.hideNames ? '' : (r.counterpartyName || '');
       var ds = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), ts = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
       var cap = (name ? esc(name) + ' \u00b7 ' : '') + ds + ' \u00b7 ' + ts + (r.duration ? ' \u00b7 ' + formatDuration(r.duration) : '');
-      if (!HCP.isFinal(r)) cap += ' \u00b7 <span style="color:var(--text-faint)">Not final yet</span>'; // v2.151.0: hop close
+      if (!HCP.isFinal(r)) cap += ' \u00b7 <span style="color:var(--text-faint)">' + (waitingAside(r) ? 'Not final, removed from your list' : 'Not final yet') + '</span>'; // v2.151.0: hop close
       var col = r.energyState === 'provided' ? 'var(--accent)' : 'var(--amber)';
       h += '<button class="exs-row" onclick="App.exDetailOpen(' + x.i + ')"><div class="exs-rowmain"><div class="exs-body" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(desc) + '</div><div class="exs-cap">' + cap + '</div></div>';
       h += '<span class="exs-rowval" style="color:' + col + '">' + mcFmt(r.value) + exMarkSVG(14) + '</span><svg class="exs-chev" width="18" height="18"><use href="#icon-chevron-right"/></svg></button>';
@@ -17377,12 +17459,15 @@ function init() {
     renderHistoryTab();
     var b = rsBody('exlist'); if (b) b.innerHTML = atHead('Exchange history', false, 'rsClose') + exListHTML();
   }
+  function exWaitingOpen() { _exF.dir = 'waiting'; exListOpen(); }
+  // Finish a Waiting record (v2.172.0): an ordinary exchange with that person. Once the two phones are
+  // connected and the mark is confirmed, the reconnect (v2.157.0) finishes the record instead of a new proposal.
+  function exFinishStart() { while (_rsStack.length) rsClose(); try { while (_mcStack.length) mcClose(); } catch (_) {} exStartProviding(); }
   function exListOpen() { rsShow(atHead('Exchange history', false, 'rsClose') + exListHTML(), 'exlist'); }
   function exFilterHTML() {
     var seg = function(id, opts, cur, k) { return '<div class="mc-seg of-seg" id="' + id + '">' + opts.map(function(o) { return '<button aria-pressed="' + (cur === o[0]) + '" onclick="App.exFilterSet(\'' + k + '\',\'' + o[0] + '\')">' + o[1] + '</button>'; }).join('') + '</div>'; };
     var h = atHead('Filter', false, 'rsClose');
-    h += '<div class="exs-cap mc-group" style="margin-top:4px">Show</div>' + seg('exf-dir', [['all', 'Everything'], ['provided', 'Provided'], ['received', 'Received']], _exF.dir, 'dir');
-    h += '<div class="exs-cap mc-group">Order</div>' + seg('exf-order', [['new', 'Newest first'], ['old', 'Oldest first']], _exF.order, 'order');
+    h += '<div class="exs-cap mc-group" style="margin-top:4px">Order</div>' + seg('exf-order', [['new', 'Newest first'], ['old', 'Oldest first']], _exF.order, 'order');
     var kinds = exKinds();
     if (kinds.length) {
       var row = function(label, key) { var sel = _exF.kind === key; return '<button class="exs-row' + (sel ? ' of-pickrow-on' : '') + '" onclick="App.exFilterSet(\'kind\',\'' + key + '\')"><div class="exs-rowmain"><div class="exs-body">' + esc(label) + '</div></div>' + (sel ? '<svg width="18" height="18" style="color:var(--accent)"><use href="#icon-check"/></svg>' : '') + '</button>'; };
@@ -17426,6 +17511,14 @@ function init() {
       h += exBreakdownHTML(rcp.breakdown, r.value);
       h += '<div class="exs-cap hist-rc" data-ah="' + esc(r.actHash) + '" style="margin-top:8px">' + receiptStatusHTML(rcp, r) + '</div>';
       h += '<p class="exs-cap" style="margin:2px 0 0">Kept on this phone only. Not part of the record.</p>';
+    }
+    if (!HCP.isFinal(r) && r.type !== HCP.RECORD_TYPE_REPAIR && r.closeNonce && r.actHash) {
+      var fn = name ? closeFirstName(name) : 'them';
+      h += '<div class="exs-cap mc-group">Finish it</div>';
+      h += '<p class="exs-body" style="margin:0 0 12px">Get together with ' + esc(fn) + ', or on a call. Tap the button to get a code, ' + (name ? esc(fn) + ' taps' : 'they tap') + ' Exchange, then Join, and types it. Once you both confirm the mark, this exchange finishes by itself. Nothing is proposed again.</p>';
+      h += '<button class="btn btn-primary" style="width:100%" onclick="App.exFinishStart()">Finish it with ' + esc(fn) + '</button>';
+      if (waitingAside(r)) h += '<p class="exs-cap" style="margin:14px 0 0">You removed this from your list. It stays in your history, not final, and counts for nothing.</p><div class="exs-cancelrow" style="padding-top:0"><button class="exs-cancel" onclick="App.exWaitingAside(' + i + ', false)">Put it back on my list</button></div>';
+      else h += '<p class="exs-cap" style="margin:14px 0 0">If this will never be finished, you can take it off your list. It stays in your history, not final, and counts for nothing.</p><div class="exs-cancelrow" style="padding-top:0"><button class="exs-cancel" onclick="App.exWaitingAside(' + i + ', true)">Remove from my list</button></div>';
     }
     var sh = rsShow(h, 'exdetail');
     if (rcp && rcp.sig) {
@@ -17845,7 +17938,7 @@ function init() {
   return {
     exNoSpaceInfo, storeProbe: function() { return Store.probe(); }, storeGet: function(k) { return Store.get(k); }, storeInfo: function() { return Store.info(); }, storeDurable: function() { return Store.durable(); },
     init, setupStep, completeSetup: completeSetupWrapped, goToInstallOrPin,
-    switchTab, histFilter, rsClose, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
+    switchTab, histFilter, rsClose, exWaitingOpen, exFinishStart, exWaitingAside, exDoorsOpen, exOffStart, exOffRetry, exOffConfirm, exOffFinish, exOffClose, exOffCancel, exOffResume, exListOpen, exFilterOpen, exFilterSet, exDetailOpen, shareApp, toggleFab, fabAction, fabNew, fabUse, fabUseSelect,
     capturePhoto, uploadPhoto, handlePhotoFile, submitDeclarations, skipDeclarations, rangeUpdate, submitRange, skipRange, rangeNav, toggleValTag,
     setupToggleLocation, setupToggleMotion, submitSensors,
     addSkill, removeSkill, addEdu, removeEdu, dcDrag, toggleSkillPicker,
@@ -17883,7 +17976,7 @@ function init() {
     toggleOperatorSurface, openAddWitnessModal, verifyAndAddWitness, confirmRemoveWitness,
     exportBackup: bkOpenHome, recOpen, recOpenHome, recSyncHome, recBackupInline, bkSavedSheet, recClose, recDev, recBkOpen, bkOpenHome, recBackup, faqOpen, importBackup: importBackupAction, handleImportFile, openBackupInfo, closeBackupInfo, closeImportSheet, importChooseFile, importBackUpFirst,
     changePIN, installFromSettings, forceUpdate, dismissUpdateBanner, deleteChain, closeModal,
-    installApp, dismissInstall, skipInstallFirst,
+    installApp, dismissInstall, skipInstallFirst, copyAppAddress,
   };
 })();
 
