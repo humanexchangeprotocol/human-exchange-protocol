@@ -694,6 +694,10 @@ textarea.exs-box-in { min-height: 72px; resize: vertical; line-height: 1.45; }
 .photo-preview img { width: 100%; height: 100%; object-fit: cover; }
 .photo-preview.has-photo { border-style: solid; border-color: var(--accent-dim); }
 .photo-buttons { display: flex; gap: 8px; }
+/* v2.181.0: the setup photo. The circle is the button. */
+.photo-preview.photo-tap { width: 190px; height: 190px; padding: 0; cursor: pointer; font-family: inherit; margin-bottom: 10px; }
+.photo-tap-in { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--accent); font-size: var(--fs-label); font-weight: 600; }
+.photo-link { background: none; border: none; color: var(--accent); font-size: var(--fs-label); padding: 8px 4px; cursor: pointer; font-family: inherit; }
 .photo-btn { padding: 8px 16px; background: var(--bg-input); color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-label); }
 .photo-btn:active { border-color: var(--accent); }
 
@@ -1412,29 +1416,19 @@ button.exs-stack.single { cursor: pointer; }
     <div class="numpad" id="setup-confirm-numpad"></div>
   </div>
 
-  <!-- PHOTO -->
+  <!-- PHOTO: the circle is the camera button (Michael, Dec 1, 2026: like modern apps, easy, one plain reason) -->
   <div id="setup-photo" class="step">
-    <div class="guidance">
-      <strong>Take a picture of yourself.</strong> It does not need to be perfect. This is not social media. It is just you.
-    </div>
-    <div class="guidance">
-      By taking this photo now, you anchor an image of yourself at the very beginning of your encrypted chain. The original is sealed in your genesis record and cannot be changed. From this moment forward, no one can ever say this chain belonged to anybody but you.
-    </div>
-    <div class="guidance" style="font-size: var(--fs-label); color:var(--text-dim);">
-      When you exchange with someone later, they can compare your current photo to this anchor and see that you are the same person who started this chain. It protects you. It also protects the people who exchange with you.
-    </div>
+    <div class="pin-label pin-head">Take a photo of yourself</div>
+    <div class="guidance pin-sub">This is how people you exchange with will know it's you.</div>
     <div class="photo-area">
-      <div class="photo-preview" id="setup-photo-preview">&#9678;</div>
-      <div class="photo-buttons">
-        <button class="photo-btn" onclick="App.capturePhoto()">Camera</button>
-        <button class="photo-btn" onclick="App.uploadPhoto()">Upload</button>
-      </div>
+      <button type="button" class="photo-preview photo-tap" id="setup-photo-preview" onclick="App.capturePhoto()"><span class="photo-tap-in"><svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true"><path fill="currentColor" d="M9 4h6l1.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.500a2 2 0 0 1 2-2h3.500L9 4zm3 4.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zm0 2a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z" fill-rule="evenodd"/></svg><span>Open camera</span></span></button>
+      <button type="button" class="photo-link" id="setup-photo-retake" style="display:none;" onclick="App.capturePhoto()">Retake</button>
+      <button type="button" class="photo-link" onclick="App.uploadPhoto()">Choose a photo instead</button>
       <input type="file" id="photo-file-input" accept="image/*" style="display:none" onchange="App.handlePhotoFile(event)">
       <input type="file" id="photo-capture-input" accept="image/*" capture="user" style="display:none" onchange="App.handlePhotoFile(event)">
     </div>
-    <button class="btn btn-primary" onclick="App.setupStep('name')">Continue</button>
-    <button class="btn" onclick="App.setupStep('name')" style="margin-top:12px; background:none; color:var(--text-faint); font-size: var(--fs-label);">I cannot take or upload a photo right now</button>
-    <div style="font-size: var(--fs-caption); color:var(--text-faint); margin-top:8px; line-height:1.5; text-align:center;">Skipping this means your chain has no identity anchor. You can add one later, but it will be harder for people to verify the chain is yours.</div>
+    <button id="setup-photo-continue" class="btn btn-primary" style="display:none;" onclick="App.setupStep('name')">Continue</button>
+    <button id="setup-photo-skip" class="exs-quiet" onclick="App.setupStep('name')">Not now</button>
   </div>
 
   <!-- NAME -->

@@ -667,7 +667,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
-    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm');
+    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || step === 'photo');
     if (step === 'welcome1') renderWelcomeInstall();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
@@ -711,7 +711,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const file = event.target.files[0]; if (!file) return;
     const isCamera = event.target.hasAttribute('capture');
     const reader = new FileReader();
-    reader.onload = e => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); const max = 400; let w = img.width, h = img.height; if (w > h) { if (w > max) { h = h * max / w; w = max; } } else { if (h > max) { w = w * max / h; h = max; } } c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); const du = c.toDataURL('image/jpeg', 0.8); state.declarations.photo = du; state.declarations.photoDate = new Date().toISOString(); state.declarations.photoSource = isCamera ? 'camera' : 'file'; const p = document.getElementById('setup-photo-preview'); p.innerHTML = '<img src="' + du + '">'; p.classList.add('has-photo'); }; img.src = e.target.result; };
+    reader.onload = e => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); const max = 400; let w = img.width, h = img.height; if (w > h) { if (w > max) { h = h * max / w; w = max; } } else { if (h > max) { w = w * max / h; h = max; } } c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); const du = c.toDataURL('image/jpeg', 0.8); state.declarations.photo = du; state.declarations.photoDate = new Date().toISOString(); state.declarations.photoSource = isCamera ? 'camera' : 'file'; const p = document.getElementById('setup-photo-preview'); p.innerHTML = '<img src="' + du + '">'; p.classList.add('has-photo'); const rt = document.getElementById('setup-photo-retake'), ct = document.getElementById('setup-photo-continue'), sk = document.getElementById('setup-photo-skip'); if (rt) rt.style.display = ''; if (ct) ct.style.display = ''; if (sk) sk.style.display = 'none'; }; img.src = e.target.result; };
     reader.readAsDataURL(file); event.target.value = '';
   }
   function submitDeclarations() {
