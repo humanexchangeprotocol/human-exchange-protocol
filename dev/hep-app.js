@@ -605,6 +605,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
+    if (step === 'welcome1') renderWelcomeInstall();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
       if (nameStepEl && !document.getElementById('invite-name-hint')) {
@@ -632,7 +633,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     else if (step === 'confirm') buildNumpad('setup-confirm-numpad', 'setup-confirm-display', 4, async (pin, reset, shake) => { if (pin === setupPIN) { if (attachPendingPin) { attachFinishPin(pin); return; } state.pin = pin; setupStep(inviteOnboardingActive() ? 'name' : 'photo'); } else shake(); });
   }
 
-  function setupChoose() { setupStep('choose'); }
+  function setupChoose() {
+    // In a browser tab on an iPhone or iPad nothing is started (see renderWelcomeInstall).
+    if (detectInstallPlatform() === 'ios' && !inviteOnboardingActive()) { setupStep('welcome1'); return; }
+    setupStep('choose');
+  }
   function capturePhoto() { document.getElementById('photo-capture-input').click(); }
   function uploadPhoto() { document.getElementById('photo-file-input').click(); }
   function handlePhotoFile(event) {
@@ -11188,16 +11193,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       }
     });
 
-    // iOS detection — show manual instructions
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
-    if (isIOS && !isStandalone && !localStorage.getItem('hcp_dev_install_dismissed')) {
-      const banner = document.getElementById('install-banner');
-      document.getElementById('install-sub').textContent = 'Tap the share button, then "Add to Home Screen"';
-      document.getElementById('install-btn').textContent = 'Got it';
-      document.getElementById('install-btn').onclick = () => { banner.classList.remove('show'); };
-      banner.classList.add('show');
-    }
+    // The banner shows only where the browser hands us a real install prompt
+    // (above). On an iPhone or iPad there is none, so there is no banner: the
+    // steps are on the welcome screen instead (Nov 30, 2026, from a walk on an
+    // iPhone: the banner's button looked like it would install and did not).
+    setTimeout(renderWelcomeInstall, 0);
   }
 
   function installApp() {
@@ -11265,6 +11265,48 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     } else { window.prompt('Copy this link', a); }
   }
 
+  // The iPhone/iPad steps, in the website's words. Used on the welcome screen
+  // and on the install-first step.
+  function iosInstallStepsHtml() {
+    const ol = (items) => '<ol style="margin:0 0 0 20px; padding:0;">' + items.map(i => '<li style="margin-bottom:8px;">' + i + '</li>').join('') + '</ol>';
+    const other = iosOtherBrowserName();
+    if (other) {
+      return '<p style="margin:0 0 12px 0;">You are in ' + other + '. On an iPhone or iPad, HEP is saved from Safari.</p>' +
+        '<a class="btn" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
+        '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:8px;" onclick="App.copyAppAddress(this)">Copy link</button>' +
+        '<p style="margin:8px 0 0 0; color:var(--text-dim);">If the button does nothing, tap Copy link and paste it in Safari.</p>';
+    }
+    return ol([
+      'Tap the <strong>Share</strong> button (the square with an arrow pointing up).',
+      'Scroll down and tap <strong>Add to Home Screen</strong>. If you see a switch called "Open as Web App", leave it on.',
+      'Tap <strong>Add</strong>.',
+      'Close Safari. Open HEP from the new icon on your Home Screen, and start there.'
+    ]) + '<p style="margin:8px 0 0 0; color:var(--text-dim);">No "Add to Home Screen" in the list? Then this is not Safari. Copy the link, open Safari, and paste it there.</p>' +
+      '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:4px;" onclick="App.copyAppAddress(this)">Copy link</button>';
+  }
+  const IOS_INSTALL_WHY = 'Your record is kept only on this device, inside the HEP icon. A record started here in the browser would not be in the icon. So save HEP first, then open it from the icon and start there.';
+
+  // The welcome screen. Opened from the icon: says so. Opened in a browser
+  // tab on an iPhone or iPad: the steps are right here and there is no Get
+  // started, because nothing begun in the tab reaches the icon. A page cannot
+  // ask whether an icon already exists, only whether it is running from one.
+  function renderWelcomeInstall() {
+    const box = document.getElementById('welcome-install');
+    const go = document.getElementById('welcome-go');
+    const ok = document.getElementById('welcome-installed');
+    if (!box || !go || !ok) return;
+    const platform = detectInstallPlatform();
+    box.style.display = 'none'; ok.style.display = 'none'; go.style.display = '';
+    if (platform === 'installed') { ok.style.display = ''; return; }
+    if (platform !== 'ios' || inviteOnboardingActive()) return;
+    const other = iosOtherBrowserName();
+    document.getElementById('welcome-install-title').textContent = other ? 'First, open this in Safari' : 'Save HEP to your Home Screen first';
+    document.getElementById('welcome-install-why').textContent = IOS_INSTALL_WHY;
+    document.getElementById('welcome-install-steps').innerHTML = iosInstallStepsHtml();
+    box.style.display = '';
+    go.style.display = 'none';
+  }
+
   // Populates the install-first step for this device. The words mirror the
   // website's install page (install.php), so a person sees the same steps on
   // both. On an iPhone or iPad the step has no way past it: a chain made in
@@ -11281,23 +11323,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (platform === 'ios') {
       const other = iosOtherBrowserName();
       if (title) title.textContent = other ? 'First, open this in Safari' : 'Save HEP to your Home Screen first';
-      if (why) why.textContent = 'Your record is kept only on this device, inside the HEP icon. A record started here in the browser would not be in the icon. So save HEP first, then open it from the icon and start there.';
+      if (why) why.textContent = IOS_INSTALL_WHY;
       if (skip) skip.style.display = 'none';
       if (imp) imp.style.display = 'none';
-      if (other) {
-        el.innerHTML = '<p style="margin:0 0 12px 0;">You are in ' + other + '. On an iPhone or iPad, HEP is saved from Safari.</p>' +
-          '<a class="btn" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
-          '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:8px;" onclick="App.copyAppAddress(this)">Copy link</button>' +
-          '<p style="margin:8px 0 0 0; color:var(--text-dim);">If the button does nothing, tap Copy link and paste it in Safari.</p>';
-      } else {
-        el.innerHTML = ol([
-          'Tap the <strong>Share</strong> button (the square with an arrow pointing up).',
-          'Scroll down and tap <strong>Add to Home Screen</strong>. If you see a switch called "Open as Web App", leave it on.',
-          'Tap <strong>Add</strong>.',
-          'Close Safari. Open HEP from the new icon on your Home Screen, and start there.'
-        ]) + '<p style="margin:8px 0 0 0; color:var(--text-dim);">No "Add to Home Screen" in the list? Then this is not Safari. Copy the link, open Safari, and paste it there.</p>' +
-          '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:4px;" onclick="App.copyAppAddress(this)">Copy link</button>';
-      }
+      el.innerHTML = iosInstallStepsHtml();
     } else if (platform === 'android') {
       el.innerHTML = ol([
         'Tap the three dots at the top of your browser.',

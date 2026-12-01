@@ -1344,8 +1344,16 @@ button.exs-stack.single { cursor: pointer; }
     <div class="guidance" style="text-align:center; font-size:17px; line-height:1.6; color:var(--text); margin-bottom:32px;">
       An ancient practice, with a modern memory.
     </div>
+    <!-- v2.175.0: opened from its icon, it says so; opened in a browser tab on an iPhone or iPad, the steps are here and there is no Get started -->
+    <div id="welcome-installed" style="display:none; text-align:center; color:var(--text-dim); font-size:var(--fs-caption); margin:-16px 0 24px;">HEP is saved on this device. You are in the right place.</div>
+    <div id="welcome-install" style="display:none; text-align:left; margin-bottom:24px;">
+      <p id="welcome-install-title" style="color:var(--accent); font-weight:600; font-size:var(--fs-title); margin-bottom:12px;"></p>
+      <div id="welcome-install-steps" style="background:var(--bg-raised); padding:14px; border-radius:var(--radius); border:1px solid var(--border); line-height:1.6;"></div>
+      <p id="welcome-install-why" style="margin-top:14px; color:var(--text-dim);"></p>
+      <p style="margin-top:10px; color:var(--text-dim);">Already added it? Close this page and open HEP from its icon.</p>
+    </div>
     <!-- v2.105.0 (Michael, Oct 5): one door on arrival; the choice comes after it -->
-    <button class="btn btn-primary" onclick="App.setupChoose()">Get started</button>
+    <button id="welcome-go" class="btn btn-primary" onclick="App.setupChoose()">Get started</button>
   </div>
 
   <!-- CHOOSE (v2.105.0): new chain, attach this device, or restore a backup -->
