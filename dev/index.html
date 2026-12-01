@@ -1433,16 +1433,12 @@ button.exs-stack.single { cursor: pointer; }
     <button id="setup-photo-skip" class="exs-quiet" onclick="App.setupStep('name')">Not now</button>
   </div>
 
-  <!-- NAME -->
+  <!-- NAME: one heading, one line, one field (Michael, Dec 1, 2026) -->
   <div id="setup-name" class="step">
-    <div class="guidance">
-      What should people know you by? You can use your real name, a nickname, an alias, whatever feels right. There is no authority here, no verification, no rules about this. Most people use what the people in their life already call them, but you decide.
-    </div>
-    <div class="guidance" style="font-size: var(--fs-label); color:var(--text-dim);">
-      You can change this anytime. Life changes. People change. Names change. That is all part of being part of a community, and it is all welcome here.
-    </div>
+    <div class="pin-label pin-head">Add a name</div>
+    <div class="guidance pin-sub">A formal name, a handle, an alias, whatever feels right.</div>
     <div class="field">
-      <input type="text" id="setup-name-input" placeholder="A name, a handle, whatever feels right">
+      <input type="text" id="setup-name-input" placeholder="Your name" autocomplete="off" autocapitalize="words" style="text-align:center; font-size: var(--fs-title);">
     </div>
     <button class="btn btn-primary" onclick="App.setupStep('declarations')">Continue</button>
   </div>

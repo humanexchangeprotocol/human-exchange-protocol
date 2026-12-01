@@ -667,7 +667,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
-    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || step === 'photo');
+    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || step === 'photo' || step === 'name');
     if (step === 'welcome1') renderWelcomeInstall();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
