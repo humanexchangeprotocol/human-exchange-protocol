@@ -697,6 +697,10 @@ textarea.exs-box-in { min-height: 72px; resize: vertical; line-height: 1.45; }
 /* v2.181.0: the setup photo. The circle is the button. */
 .photo-preview.photo-tap { width: 190px; height: 190px; padding: 0; cursor: pointer; font-family: inherit; margin-bottom: 10px; }
 .photo-tap-in { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--accent); font-size: var(--fs-label); font-weight: 600; }
+.setup-prof-t { text-align: center; font-size: var(--fs-label); font-weight: 600; color: var(--text-dim); margin-bottom: 8px; }
+#setup-prof { margin-bottom: 14px; }
+#setup-prof[hidden] { display: none; }
+#setup.pin-only.prof > h1 { display: none; }
 .photo-note { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: 10px; line-height: 1.4; }
 .photo-link { background: none; border: none; color: var(--accent); font-size: var(--fs-label); padding: 8px 4px; cursor: pointer; font-family: inherit; }
 .photo-btn { padding: 8px 16px; background: var(--bg-input); color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-label); }
@@ -1055,7 +1059,7 @@ button.exs-stack.single { cursor: pointer; }
 .skill-chip .skill-remove { font-size: 16px; color: var(--text-faint); cursor: pointer; line-height: 1; }
 .skill-chip .skill-remove:active { color: var(--red); }
 .skill-add-row { display: flex; gap: 8px; }
-.skill-add-row input { flex: 1; padding: 10px 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font-size: var(--fs-body); }
+.skill-add-row input { flex: 1; min-width: 0; padding: 10px 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font-size: var(--fs-body); }
 .skill-add-btn { padding: 10px 16px; background: var(--accent-dim); color: #FFFFFF; border-radius: var(--radius-sm); font-size: var(--fs-label); font-weight: 600; white-space: nowrap; }
 
 /* === SKILL PICKER IN EXCHANGE === */
@@ -1357,6 +1361,12 @@ button.exs-stack.single { cursor: pointer; }
     A mutual scale that all parties can understand.
   </div>
 
+  <!-- v2.183.0: the profile steps of setup (photo, name, about, skills) share one line and a four-part bar -->
+  <div id="setup-prof" hidden>
+    <div class="setup-prof-t">Let's build your profile</div>
+    <div class="lr-prog" id="setup-prof-bar"><i></i><i></i><i></i><i></i></div>
+  </div>
+
   <!-- WELCOME: Brief intro -->
   <div id="setup-welcome1" class="step active">
     <svg class="welcome-icon-svg" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="Two overlapping circles representing cooperation between two parties"><circle cx="18" cy="24" r="14" fill="currentColor" fill-opacity="0.55"/><circle cx="30" cy="24" r="14" fill="currentColor" fill-opacity="0.55"/></svg>
@@ -1436,41 +1446,34 @@ button.exs-stack.single { cursor: pointer; }
   <!-- NAME: one heading, one line, one field (Michael, Dec 1, 2026) -->
   <div id="setup-name" class="step">
     <div class="pin-label pin-head">Add a name</div>
-    <div class="guidance pin-sub">A formal name, a handle, an alias, whatever feels right.</div>
+    <div class="guidance pin-sub">This is the name recorded on your exchanges. A formal name, a handle, an alias, whatever feels right.</div>
     <div class="field">
       <input type="text" id="setup-name-input" placeholder="Your name" autocomplete="off" autocapitalize="words" style="text-align:center; font-size: var(--fs-title);">
     </div>
     <button class="btn btn-primary" onclick="App.setupStep('declarations')">Continue</button>
   </div>
 
-  <!-- DECLARATIONS (about + skills) -->
+  <!-- ABOUT, then SKILLS: two short steps (Michael, Dec 1, 2026: one question about you, then skills as its own step) -->
   <div id="setup-declarations" class="step">
-    <div class="guidance">
-      <strong style="font-size:17px;">Make your first declaration</strong>
-    </div>
-    <div class="guidance">
-      Declarations are things you record about yourself that help people understand who you are. This is yours to write. There is no authority to please, no profile to optimize, no algorithm reading it.
-    </div>
-    <div class="guidance" style="font-size: var(--fs-label); color:var(--text-dim);">
-      You can come back and add more anytime. Most people start small and build over time as they remember the things that matter.
-    </div>
+    <div class="pin-label pin-head">Anything people should know about you?</div>
+    <div class="guidance pin-sub">Anything you think is important for the people you exchange with. You can leave it empty.</div>
     <div class="field">
-      <label>What do you do?</label>
-      <textarea id="setup-about" rows="3" placeholder="In your own words. What you make, what you offer, what you know."></textarea>
+      <textarea id="setup-about" rows="4" placeholder="In your own words"></textarea>
     </div>
+    <button class="btn btn-primary" onclick="App.setupStep('skills')">Continue</button>
+  </div>
+
+  <div id="setup-skills" class="step">
+    <div class="pin-label pin-head">Skills and qualifications</div>
+    <div class="guidance pin-sub">Things you do well or are certified in. Add as many as you like, or none.</div>
     <div class="skills-section">
-      <label>Skills &amp; qualifications</label>
-      <div class="guidance" style="font-size: var(--fs-label); color:var(--text-faint); margin-bottom:8px;">
-        If there are things you do over and over again with people, add them here. Anything you are proficient at. Anything you have certifications in. Anything you care about. You decide what counts.
-      </div>
       <div class="skills-list" id="setup-skills-list"></div>
       <div class="skill-add-row">
-        <input type="text" id="setup-skill-input" placeholder="e.g. Craftsperson, CPR certified, great cook" onkeydown="if(event.key==='Enter'){event.preventDefault();App.addSkill('setup')}">
+        <input type="text" id="setup-skill-input" placeholder="e.g. Carpenter, CPR certified, great cook" onkeydown="if(event.key==='Enter'){event.preventDefault();App.addSkill('setup')}">
         <button class="skill-add-btn" onclick="App.addSkill('setup')">Add</button>
       </div>
     </div>
     <button class="btn btn-primary" onclick="App.setupStep('range')">Continue</button>
-    <button class="btn btn-secondary" onclick="App.setupStep('range')" style="margin-top:8px;">Skip for now</button>
   </div>
 
   <!-- RANGE PRIMER (single screen, replaces the 10-substep exercise) -->

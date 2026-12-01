@@ -667,7 +667,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
-    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || step === 'photo' || step === 'name');
+    var profAt = ['photo', 'name', 'declarations', 'skills'].indexOf(step);
+    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || profAt >= 0);
+    document.getElementById('setup').classList.toggle('prof', profAt >= 0);
+    var profEl = document.getElementById('setup-prof');
+    if (profEl) { profEl.hidden = profAt < 0; profEl.querySelectorAll('#setup-prof-bar i').forEach(function(seg, i) { seg.classList.toggle('on', i <= profAt); }); }
     if (step === 'welcome1') renderWelcomeInstall();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
