@@ -716,6 +716,10 @@ textarea.exs-box-in { min-height: 72px; resize: vertical; line-height: 1.45; }
 .setup-req { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: -8px; }
 .setup-req.warn { color: var(--red); font-weight: 600; }
 .setup-foot .btn.off { opacity: 0.4; }
+.sens-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
+.sens-row + .sens-row { border-top: 1px solid var(--border); }
+.sens-main { flex: 1; min-width: 0; }
+.sens-main .exs-cap { margin-top: 3px; line-height: 1.4; }
 .photo-note { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: 10px; line-height: 1.4; }
 .photo-link { background: none; border: none; color: var(--accent); font-size: var(--fs-label); padding: 8px 4px; cursor: pointer; font-family: inherit; }
 .photo-btn { padding: 8px 16px; background: var(--bg-input); color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-label); }
@@ -1550,44 +1554,24 @@ button.exs-stack.single { cursor: pointer; }
   </div>
 
   <!-- SENSORS -->
-  <div id="setup-sensors" class="step">
-    <div class="guidance">
-      <strong style="font-size:17px;">Show that your phone is a phone</strong>
-    </div>
-    <div class="guidance">
-      Real phones, held by real people, behave in ways software cannot fake. They move around. The temperature changes. They connect to networks that come and go. They sit in a pocket, then on a desk, then in a car. The pattern of those signals is what proves a person is real, not the signals themselves.
-    </div>
-    <div class="guidance" style="font-size: var(--fs-label); color:var(--text-dim);">
-      We do not need to know who you are. We do not need to read your data. We just need your phone to behave like a phone. The signals are hashed before storage. Raw data never leaves your device.
-    </div>
-
-    <div style="background:var(--bg-raised); border:1px solid var(--border); border-radius:var(--radius); padding:16px; margin-bottom:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div style="flex:1; margin-right:12px;">
-          <div style="font-size:var(--fs-md); color:var(--text); font-weight:500;">Location</div>
-          <div style="font-size:var(--fs-sm); color:var(--text-faint); line-height:1.5; margin-top:4px;">Proves your chain spans real places over time</div>
-        </div>
+  <!-- v2.190.0 (Michael, Dec 1: "take away again all the extraneous text"): the 5f frame, two switches, each with one true line.
+       What is said here was read from the code: location is kept as it is with each exchange, on this phone and on the other
+       person's (sent sealed; no server sees it); motion, light, pressure and battery readings go into one hash. -->
+  <div id="setup-sensors" class="step" style="text-align:center;">
+    <div class="pin-label pin-head">Show your phone is real</div>
+    <div class="guidance pin-sub">HEP reads how your phone behaves, so the people you exchange with can see a real phone is behind your record.</div>
+    <div class="pd-card">
+      <div class="sens-row">
+        <div class="sens-main"><div class="exs-body">Location</div><div class="exs-cap">Saved with each exchange, on your phone and on the other person's. No server sees it.</div></div>
         <div class="switch" id="setup-switch-location" onclick="App.setupToggleLocation()"></div>
       </div>
-    </div>
-
-    <div style="background:var(--bg-raised); border:1px solid var(--border); border-radius:var(--radius); padding:16px; margin-bottom:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div style="flex:1; margin-right:12px;">
-          <div style="font-size:var(--fs-md); color:var(--text); font-weight:500;">Motion sensors</div>
-          <div style="font-size:var(--fs-sm); color:var(--text-faint); line-height:1.5; margin-top:4px;">Proves a real hand holds a real phone</div>
-        </div>
+      <div class="sens-row">
+        <div class="sens-main"><div class="exs-body">Motion</div><div class="exs-cap">Only a scrambled summary is kept, never the movement itself.</div></div>
         <div class="switch" id="setup-switch-motion" onclick="App.setupToggleMotion()"></div>
       </div>
     </div>
-
-    <div style="background:var(--bg-raised); border:1px solid var(--border); border-radius:var(--radius); padding:16px; margin-bottom:20px;">
-      <div style="font-size:var(--fs-md); color:var(--text); font-weight:500; margin-bottom:6px;">Captured automatically</div>
-      <div style="font-size:var(--fs-sm); color:var(--text-faint); line-height:1.5;">Battery, temperature, network type, and other device signals are captured during exchanges with no permission needed.</div>
-    </div>
-
-    <button class="btn btn-primary" onclick="App.submitSensors()">Continue</button>
-    <div style="text-align:center; margin-top:12px; font-size:var(--fs-sm); color:var(--text-faint);">You can change these anytime in Settings</div>
+    <div class="photo-note">Both are optional. You can change them in Settings.</div>
+    <div class="setup-foot"><button class="btn btn-primary" onclick="App.submitSensors()">Continue</button></div>
   </div>
 
   <!-- GENERATING -->

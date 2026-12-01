@@ -714,8 +714,9 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
     var profAt = ['photo', 'name', 'declarations', 'skills', 'profdone'].indexOf(step);
-    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || profAt >= 0);
-    document.getElementById('setup').classList.toggle('prof', profAt >= 0);
+    var plainStep = step === 'sensors'; // v2.190.0: the sensors step takes the same frame (thin header, pinned button), without the profile bar
+    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || profAt >= 0 || plainStep);
+    document.getElementById('setup').classList.toggle('prof', profAt >= 0 || plainStep);
     var profEl = document.getElementById('setup-prof');
     if (profEl) { profEl.hidden = profAt < 0 || step === 'profdone'; profEl.querySelectorAll('#setup-prof-bar i').forEach(function(seg, i) { seg.classList.toggle('on', i <= profAt); }); }
     if (step === 'welcome1') renderWelcomeInstall();
