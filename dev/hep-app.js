@@ -662,6 +662,23 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   let setupPIN = '';
   let setupPinMismatch = false;
 
+  // The profile steps keep their one button pinned at the bottom. It reads Skip, in the quiet
+  // style, until the person has entered something on that step; then it is Continue, in the
+  // primary style (Michael, Dec 1, 2026: the button got lost under long content).
+  function setupFootSync() {
+    var has = {
+      photo: !!state.declarations.photo,
+      name: !!(document.getElementById('setup-name-input').value || '').trim(),
+      declarations: !!(document.getElementById('setup-about').value || '').trim(),
+      skills: (skillList('setup') || []).length > 0
+    };
+    Object.keys(has).forEach(function(k) {
+      var b = document.getElementById('setup-' + k + '-go'); if (!b) return;
+      b.textContent = has[k] ? 'Continue' : 'Skip';
+      b.className = 'btn ' + (has[k] ? 'btn-primary' : 'btn-secondary');
+    });
+  }
+
   // The profile as just entered, shown back to the person at the end of the profile steps
   // (Michael, Dec 1, 2026: "you're rewarded with your profile being built"). Read from this
   // screen's own fields; nothing is saved or sent here.
@@ -689,6 +706,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (profEl) { profEl.hidden = profAt < 0 || step === 'profdone'; profEl.querySelectorAll('#setup-prof-bar i').forEach(function(seg, i) { seg.classList.toggle('on', i <= profAt); }); }
     if (step === 'welcome1') renderWelcomeInstall();
     if (step === 'profdone') renderSetupProfile();
+    if (profAt >= 0) setupFootSync();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
       if (nameStepEl && !document.getElementById('invite-name-hint')) {
@@ -731,7 +749,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const file = event.target.files[0]; if (!file) return;
     const isCamera = event.target.hasAttribute('capture');
     const reader = new FileReader();
-    reader.onload = e => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); const max = 400; let w = img.width, h = img.height; if (w > h) { if (w > max) { h = h * max / w; w = max; } } else { if (h > max) { w = w * max / h; h = max; } } c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); const du = c.toDataURL('image/jpeg', 0.8); state.declarations.photo = du; state.declarations.photoDate = new Date().toISOString(); state.declarations.photoSource = isCamera ? 'camera' : 'file'; const p = document.getElementById('setup-photo-preview'); p.innerHTML = '<img src="' + du + '">'; p.classList.add('has-photo'); const rt = document.getElementById('setup-photo-retake'), ct = document.getElementById('setup-photo-continue'), sk = document.getElementById('setup-photo-skip'); if (rt) rt.style.display = ''; if (ct) ct.style.display = ''; if (sk) sk.style.display = 'none'; }; img.src = e.target.result; };
+    reader.onload = e => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); const max = 400; let w = img.width, h = img.height; if (w > h) { if (w > max) { h = h * max / w; w = max; } } else { if (h > max) { w = w * max / h; h = max; } } c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); const du = c.toDataURL('image/jpeg', 0.8); state.declarations.photo = du; state.declarations.photoDate = new Date().toISOString(); state.declarations.photoSource = isCamera ? 'camera' : 'file'; const p = document.getElementById('setup-photo-preview'); p.innerHTML = '<img src="' + du + '">'; p.classList.add('has-photo'); const rt = document.getElementById('setup-photo-retake'); if (rt) rt.style.display = ''; setupFootSync(); }; img.src = e.target.result; };
     reader.readAsDataURL(file); event.target.value = '';
   }
   function submitDeclarations() {
@@ -1071,6 +1089,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function renderSkillsList(prefix) {
+    if (prefix === 'setup') setTimeout(setupFootSync, 0);
     const container = document.getElementById(prefix + '-skills-list');
     container.innerHTML = '';
     if (prefix === 'edit') {
@@ -11521,7 +11540,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 function init() {
     if (PREVIEW) {
       var pt = document.createElement('div');
-      pt.setAttribute('style', 'position:fixed; right:6px; bottom:4px; z-index:99997; font-size:10px; line-height:1; color:var(--text-faint, #999); pointer-events:none;');
+      pt.setAttribute('style', 'position:fixed; right:6px; top:4px; z-index:99997; font-size:10px; line-height:1; color:var(--text-faint, #999); pointer-events:none;');
       pt.textContent = 'Preview. Nothing is saved.';
       document.body.appendChild(pt);
     }
@@ -18154,7 +18173,7 @@ function init() {
     toggleOperatorSurface, openAddWitnessModal, verifyAndAddWitness, confirmRemoveWitness,
     exportBackup: bkOpenHome, recOpen, recOpenHome, recSyncHome, recBackupInline, bkSavedSheet, recClose, recDev, recBkOpen, bkOpenHome, recBackup, faqOpen, importBackup: importBackupAction, handleImportFile, openBackupInfo, closeBackupInfo, closeImportSheet, importChooseFile, importBackUpFirst,
     changePIN, installFromSettings, forceUpdate, dismissUpdateBanner, deleteChain, closeModal,
-    installApp, dismissInstall, skipInstallFirst, copyAppAddress, welcomeInstallAdded, renderWelcomeInstall,
+    installApp, dismissInstall, skipInstallFirst, copyAppAddress, welcomeInstallAdded, renderWelcomeInstall, setupFootSync,
   };
 })();
 

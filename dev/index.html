@@ -709,6 +709,10 @@ textarea.exs-box-in { min-height: 72px; resize: vertical; line-height: 1.45; }
 .pd-about { font-size: var(--fs-body); color: var(--text); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pd-skills { display: flex; flex-wrap: wrap; gap: 8px; }
 .pd-skills span { padding: 5px 12px; border-radius: 999px; background: var(--bg-input); border: 1px solid var(--border); font-size: var(--fs-caption); color: var(--text); }
+/* v2.186.0: on the profile steps the one button is pinned to the bottom of the screen (rule 3a), quiet until there is something to continue with */
+.setup-foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 12px 24px calc(12px + var(--safe-bottom)); background: var(--bg); border-top: 1px solid var(--border); }
+.setup-foot .btn { display: block; max-width: 380px; margin: 0 auto; }
+#setup.prof { padding-bottom: calc(110px + var(--safe-bottom)); }
 .photo-note { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: 10px; line-height: 1.4; }
 .photo-link { background: none; border: none; color: var(--accent); font-size: var(--fs-label); padding: 8px 4px; cursor: pointer; font-family: inherit; }
 .photo-btn { padding: 8px 16px; background: var(--bg-input); color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-label); }
@@ -1447,8 +1451,7 @@ button.exs-stack.single { cursor: pointer; }
       <input type="file" id="photo-file-input" accept="image/*" style="display:none" onchange="App.handlePhotoFile(event)">
       <input type="file" id="photo-capture-input" accept="image/*" capture="user" style="display:none" onchange="App.handlePhotoFile(event)">
     </div>
-    <button id="setup-photo-continue" class="btn btn-primary" style="display:none;" onclick="App.setupStep('name')">Continue</button>
-    <button id="setup-photo-skip" class="exs-quiet" onclick="App.setupStep('name')">Not now</button>
+    <div class="setup-foot"><button id="setup-photo-go" class="btn btn-secondary" onclick="App.setupStep('name')">Skip</button></div>
   </div>
 
   <!-- NAME: one heading, one line, one field (Michael, Dec 1, 2026) -->
@@ -1456,9 +1459,9 @@ button.exs-stack.single { cursor: pointer; }
     <div class="pin-label pin-head">Add a name</div>
     <div class="guidance pin-sub">This is the name recorded on your exchanges. A formal name, a handle, an alias, whatever feels right.</div>
     <div class="field">
-      <input type="text" id="setup-name-input" placeholder="Your name" autocomplete="off" autocapitalize="words" style="text-align:center; font-size: var(--fs-title);">
+      <input type="text" id="setup-name-input" oninput="App.setupFootSync()" placeholder="Your name" autocomplete="off" autocapitalize="words" style="text-align:center; font-size: var(--fs-title);">
     </div>
-    <button class="btn btn-primary" onclick="App.setupStep('declarations')">Continue</button>
+    <div class="setup-foot"><button id="setup-name-go" class="btn btn-secondary" onclick="App.setupStep('declarations')">Skip</button></div>
   </div>
 
   <!-- ABOUT, then SKILLS: two short steps (Michael, Dec 1, 2026: one question about you, then skills as its own step) -->
@@ -1466,9 +1469,9 @@ button.exs-stack.single { cursor: pointer; }
     <div class="pin-label pin-head">Anything people should know about you?</div>
     <div class="guidance pin-sub">Anything you think is important for the people you exchange with. You can leave it empty.</div>
     <div class="field">
-      <textarea id="setup-about" rows="4" placeholder="In your own words"></textarea>
+      <textarea id="setup-about" oninput="App.setupFootSync()" rows="4" placeholder="In your own words"></textarea>
     </div>
-    <button class="btn btn-primary" onclick="App.setupStep('skills')">Continue</button>
+    <div class="setup-foot"><button id="setup-declarations-go" class="btn btn-secondary" onclick="App.setupStep('skills')">Skip</button></div>
   </div>
 
   <div id="setup-skills" class="step">
@@ -1481,7 +1484,7 @@ button.exs-stack.single { cursor: pointer; }
       </div>
       <div class="skills-list" id="setup-skills-list" style="margin:12px 0 0;"></div>
     </div>
-    <button class="btn btn-primary" onclick="App.setupStep('profdone')">Continue</button>
+    <div class="setup-foot"><button id="setup-skills-go" class="btn btn-secondary" onclick="App.setupStep('profdone')">Skip</button></div>
   </div>
 
   <!-- v2.184.0: the profile is done (Michael, Dec 1, 2026: a big check, like a settled exchange) -->
@@ -1490,7 +1493,7 @@ button.exs-stack.single { cursor: pointer; }
     <div class="pin-label pin-head" style="margin-top:12px;">Your profile is set up</div>
     <div class="guidance pin-sub">This is what people you exchange with can see.</div>
     <div class="pd-card" id="setup-profdone-card"></div>
-    <button class="btn btn-primary" style="margin-top:20px;" onclick="App.setupStep('range')">Continue</button>
+    <div class="setup-foot"><button class="btn btn-primary" onclick="App.setupStep('range')">Continue</button></div>
   </div>
 
   <!-- RANGE PRIMER (single screen, replaces the 10-substep exercise) -->
