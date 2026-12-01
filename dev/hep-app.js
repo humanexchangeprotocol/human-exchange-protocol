@@ -2139,6 +2139,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (_lr.step < l.steps.length - 1) { _lr.step++; lrRenderStep(); return; }
     lrMark(_lr.les); _lr.done = true; lrRenderDone();
     lrRenderModule(); lrRenderHome();
+    try { renderHomeStartLine(); } catch (e) {}
   }
   function lrBack() {
     if (_lr.done || _lr.step === 0) { mcClose(); return; }
@@ -3288,6 +3289,27 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     b.innerHTML = h;
     hero.appendChild(b);
   }
+  // v2.189.0 (Michael, Dec 1): onboarding is Learn's Getting started module. Home carries one quiet
+  // line into it until every lesson there has been read; then the line goes and the lessons stay
+  // in Learn. A count of lessons read, in Learn's own words, never a percentage and never anything
+  // about the person's record. Nothing is blocked: an exchange can start whether or not it is read.
+  function renderHomeStartLine() {
+    var existing = document.getElementById('home-start-line');
+    if (existing) existing.remove();
+    if (!state.initialized) return;
+    if (!lessonsReady) { loadLessons().then(function() { if (lessonsReady) renderHomeStartLine(); }); return; }
+    var m = lrModByKey('start'); if (!m || !(m.lessons || []).length) return;
+    var done = lrRead(), n = m.lessons.length, r = m.lessons.filter(function(k) { return done[k]; }).length;
+    if (r >= n) return;
+    var hero = document.querySelector('#tab-home-content .home-hero');
+    if (!hero) return;
+    var b = document.createElement('div');
+    b.id = 'home-start-line'; b.className = 'home-backup';
+    b.innerHTML = '<div class="exs-cap" style="text-align:center">' + (r === 0 ? 'New to HEP? ' + n + ' short lessons show how it works.' : 'Getting started: ' + r + ' of ' + n + ' lessons read') + '</div>' +
+      '<button class="exs-save" onclick="App.lrOpenFromHome()">' + (r === 0 ? 'Getting started' : 'Continue') + '</button>';
+    hero.appendChild(b);
+  }
+  function lrOpenFromHome() { openWallet(); _mcFromHome = true; lrOpenModule('start'); }
   function renderHomeCloseTrace() {
     var existing = document.getElementById('home-close-trace'); if (existing) existing.remove();
     var hero = document.querySelector('#tab-home-content .home-hero'); if (!hero) return;
@@ -16132,6 +16154,7 @@ function init() {
     el.innerHTML = html;
     // v2.110.1: every Home redraw brings the Record keeping / backup line back (switching to Home used to drop it until a reload).
     try { renderBrowserStorageBanner(); } catch (e) {}
+    try { renderHomeStartLine(); } catch (e) {}
     // v2.153.2 (Michael, Oct 16 walk): same bug as v2.110.1 for the Waiting line and the dev hop trace. Switching
     // to the Home tab rebuilt the hero without them, so they flashed on refreshHome and vanished a moment later.
     try { renderHomeWaitingLine(); } catch (e) {}
@@ -18162,7 +18185,7 @@ function init() {
     openWallet, mcOpen, mcClose, mcWaveMode, mcWaveIv, mcPeopleIv, openRecentActs, filterRecentActs,
     openPending, deletePendingItem, deleteAllPending, resumePending, clearPrefill,
     togglePasteMode, inviteViaText, inviteViaQR,
-    openShare, shareApp, copyShareLink, copyShareLinkRef, shareViaSystem, openInvite, closeInvitePipe, invitePipeConnect, createInvitePipe, roomStartExchange, roomBackToQueue, inviteStartFresh,
+    openShare, shareApp, lrOpenFromHome, copyShareLink, copyShareLinkRef, shareViaSystem, openInvite, closeInvitePipe, invitePipeConnect, createInvitePipe, roomStartExchange, roomBackToQueue, inviteStartFresh,
     openLearn, learnOpen, learnBack, learnPrev, learnNext, calUpdate,
     openLessonTile, lessonClose, lessonNext, lessonPrev,
     openDeclarationsEdit, closeDeclarationsEdit, openLearnFromAccount, openStanding, stOpen, acPreview, acPList, secOpen, ofOpen, ofEdit, ofPrice, ofTimeUnit, ofUnitField, ofSave, ofRemove, ofPick, ofPickSet, ofPickDecl, exQtyInput, exQtyDone, pkEdit, pkFromList, pkAddItem, pkLine, pkLineTot, pkLineSave, pkLineRemove, pkSave, pkRemove, secSignals, sigAll, sigOne, sigTech, lrOpenModule, lrOpenLesson, lrNext, lrBack, lrContinue, dcOpenCV, dcCloseCV, dcOpenPreview, dcOpenPList, dcCloseSheet, editCapturePhoto, editUploadPhoto, handleEditPhotoFile, saveDeclarationsEdit,
