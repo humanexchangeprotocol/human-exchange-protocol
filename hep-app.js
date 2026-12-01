@@ -240,6 +240,61 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     doneDetails: null,
   };
 
+  // v2.177.0 (Michael, Dec 1): the install flow viewer. On the testing build only, the address
+  // can say which device and browser to behave as: ?as=ios-safari, ?as=android-chrome and so on
+  // (the same words the website's install page takes), with &icon=1 for "opened from its icon".
+  // In a preview the app reads and writes nothing on this device and sends nothing anywhere: the
+  // chain store and the browser's small stores are empty ones held in memory, and any request to
+  // another address is refused. So the whole of setup can be walked (v2.179.0, Michael, Dec 1:
+  // "build this so we go through the full onboarding process") and a preview still cannot touch
+  // or replace a real chain. A reload starts it empty again.
+  const PREVIEW = (function() {
+    try {
+      var h = location.hostname, devPath = location.pathname.indexOf('/dev/') === 0;
+      var local = h === 'localhost' || h === '127.0.0.1';
+      if (!devPath && !local) return null;
+      var q = new URLSearchParams(location.search), as = (q.get('as') || '').toLowerCase().split('-');
+      var OSES = { ios: 1, ipad: 1, android: 1, windows: 1, mac: 1, chromeos: 1, linux: 1, other: 1 };
+      if (as.length !== 2 || !OSES[as[0]] || !/^[a-z]{1,12}$/.test(as[1])) return null;
+      var sv = parseInt(q.get('safari') || '26', 10);
+      // From here on this page's own localStorage and sessionStorage are throwaway copies in memory.
+      var memStore = function() {
+        var m = {};
+        return { getItem: function(k) { return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; }, setItem: function(k, v) { m[k] = String(v); }, removeItem: function(k) { delete m[k]; }, clear: function() { m = {}; }, key: function(i) { return Object.keys(m)[i] || null; }, get length() { return Object.keys(m).length; } };
+      };
+      Object.defineProperty(window, 'localStorage', { value: memStore(), configurable: true });
+      Object.defineProperty(window, 'sessionStorage', { value: memStore(), configurable: true });
+      if (window.localStorage.getItem('x') !== null || typeof window.localStorage.key !== 'function') return null;
+      // No request leaves for another address (witnesses included). The app's own files still load.
+      var realFetch = window.fetch.bind(window);
+      window.fetch = function(u, o) {
+        try { var a = new URL(typeof u === 'string' ? u : u.url, location.href); if (a.origin === location.origin) return realFetch(u, o); } catch (e) {}
+        return Promise.reject(new TypeError('preview: no network'));
+      };
+      return { os: as[0], browser: as[1], icon: q.get('icon') === '1', safari: sv > 0 ? sv : 26, as: as.join('-') };
+    } catch (e) { return null; }
+  })();
+  const PREVIEW_IOS_NAMES = { chrome: 'Chrome', firefox: 'Firefox', edge: 'Edge', opera: 'Opera', duckduckgo: 'DuckDuckGo', facebook: 'Facebook', instagram: 'Instagram', linkedin: 'LinkedIn' };
+  // Does the previewed browser hand a page a real install prompt?
+  function previewHasPrompt() {
+    if (!PREVIEW || PREVIEW.icon) return false;
+    var b = PREVIEW.browser, o = PREVIEW.os;
+    if (o === 'android' || o === 'chromeos') return b === 'chrome';
+    if (o === 'windows' || o === 'mac' || o === 'linux') return b === 'chrome' || b === 'edge';
+    return false;
+  }
+  function previewEnd() {
+    var d = document.getElementById('preview-end');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'preview-end';
+      d.setAttribute('style', 'position:fixed; inset:0; z-index:99998; background:var(--bg, #fff); color:var(--text, #111); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:32px; text-align:center; line-height:1.5;');
+      d.innerHTML = '<p style="font-weight:600; margin:0 0 10px 0;">Not in the preview.</p><p style="margin:0 0 20px 0;">Attaching a device needs a second device and the witness network. A preview uses neither.</p><button class="btn btn-primary" id="preview-end-back">Back to the first screen</button>';
+      document.body.appendChild(d);
+      document.getElementById('preview-end-back').onclick = function() { d.style.display = 'none'; setupStep('welcome1'); };
+    }
+    d.style.display = 'flex';
+  }
+
   // v2.99.3: production and the /dev/ build share one origin, so they used to
   // share one chain in localStorage and an open production tab could overwrite
   // what dev saved. Production keeps the original key (every real user's data
@@ -365,6 +420,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // Can this device save an exchange right now? Writes a few kilobytes, waits for the disk, removes them.
     function probe() {
       var k = SK + '_probe', v = new Array(4097).join('x');
+      if (mode === 'preview') { full = false; return Promise.resolve(true); }
       if (mode === 'ls') { try { localStorage.setItem(k, v); localStorage.removeItem(k); full = false; } catch (e) { full = true; } return Promise.resolve(!full); }
       return tx(function(os) { os.put(v, k); }).then(function() { return tx(function(os) { os.delete(k); }); }).then(function() { full = false; return true; }, function(e) { console.warn('[store] probe failed:', e && e.name); full = true; return false; });
     }
@@ -375,6 +431,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       return p;
     }
     async function init() {
+      if (PREVIEW) { mem = {}; mode = 'preview'; note = 'preview: nothing is read or saved'; return mode; }
       var flagged = lsGet(FLAG) === '1';
       var p = openDb();
       var first = await Promise.race([p, new Promise(function(r) { setTimeout(function() { r('slow'); }, 4000); })]);
@@ -430,18 +487,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     }
     function get(k) { if (mode === 'ls') return lsGet(k); return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; }
     function set(k, v) {
+      if (mode === 'preview') { mem[k] = v; return; }
       if (mode === 'ls') { try { localStorage.setItem(k, v); lsFail = null; } catch (e) { lsFail = e; failed(e); } return; }
       mem[k] = v;
       if (k === SK) { try { localStorage.setItem(FLAG, '1'); } catch (e) {} }
       track(tx(function(os) { os.put(v, k); }));
     }
     function remove(k) {
+      if (mode === 'preview') { delete mem[k]; return; }
       if (mode === 'ls') { try { localStorage.removeItem(k); } catch (e) {} return; }
       delete mem[k];
       track(tx(function(os) { os.delete(k); }));
     }
     // Delete chain: every key of this chain, the set-aside copies included.
     function wipe() {
+      if (mode === 'preview') { mem = {}; return Promise.resolve(); }
       NAMES.forEach(function(sfx) { try { localStorage.removeItem(SK + sfx); } catch (e) {} });
       try { localStorage.removeItem(FLAG); } catch (e) {}
       if (mode !== 'idb') return Promise.resolve();
@@ -450,6 +510,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     }
     // Resolves when every write made so far is on disk; rejects if one of them failed.
     function durable() {
+      if (mode === 'preview') return Promise.resolve();
       if (mode === 'ls') return lsFail ? Promise.reject(lsFail) : Promise.resolve();
       return Promise.all(out.slice()).then(function() {});
     }
@@ -599,13 +660,68 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   // --- Setup ---
   let setupPIN = '';
+  let setupPinMismatch = false;
+
+  // The profile steps keep their one button pinned at the bottom. It reads Skip, in the quiet
+  // style, until the person has entered something on that step; then it is Continue, in the
+  // primary style (Michael, Dec 1, 2026: the button got lost under long content).
+  function setupFootSync() {
+    var has = {
+      photo: !!state.declarations.photo,
+      name: !!(document.getElementById('setup-name-input').value || '').trim(),
+      declarations: !!(document.getElementById('setup-about').value || '').trim(),
+      skills: (skillList('setup') || []).length > 0
+    };
+    // The name is required (Michael, Dec 1, 2026): its button is always Continue, dimmed until a name is typed.
+    var nb = document.getElementById('setup-name-go'), nr = document.getElementById('setup-name-req');
+    if (nb) nb.classList.toggle('off', !has.name);
+    if (nr && has.name) nr.classList.remove('warn');
+    delete has.name;
+    Object.keys(has).forEach(function(k) {
+      var b = document.getElementById('setup-' + k + '-go'); if (!b) return;
+      b.textContent = has[k] ? 'Continue' : 'Skip';
+      b.className = 'btn ' + (has[k] ? 'btn-primary' : 'btn-secondary');
+    });
+  }
+
+  function setupNameNext() {
+    var inp = document.getElementById('setup-name-input');
+    if (!(inp.value || '').trim()) {
+      var nr = document.getElementById('setup-name-req'); if (nr) nr.classList.add('warn');
+      inp.focus(); return;
+    }
+    setupStep('declarations');
+  }
+
+  // The profile as just entered, shown back to the person at the end of the profile steps
+  // (Michael, Dec 1, 2026: "you're rewarded with your profile being built"). Read from this
+  // screen's own fields; nothing is saved or sent here.
+  function renderSetupProfile() {
+    var card = document.getElementById('setup-profdone-card'); if (!card) return;
+    var name = (document.getElementById('setup-name-input').value || '').trim();
+    var about = (document.getElementById('setup-about').value || '').trim();
+    var photo = state.declarations.photo, skills = (skillList('setup') || []).slice();
+    var h = '<div class="mc-photo">' + (photo ? '<img src="' + photo + '" alt="">' : esc((name || '?').charAt(0).toUpperCase())) + '</div>';
+    h += '<div class="pd-name">' + (name ? esc(name) : 'No name yet') + '</div>';
+    if (about) h += '<div class="pd-cap">In your own words</div><div class="pd-about">' + esc(about) + '</div>';
+    if (skills.length) h += '<div class="pd-cap">Skills and qualifications</div><div class="pd-skills">' + skills.map(function(k) { return '<span>' + esc(k) + '</span>'; }).join('') + '</div>';
+    card.innerHTML = h;
+  }
 
   function setupStep(step) {
     document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
+    var profAt = ['photo', 'name', 'declarations', 'skills', 'profdone'].indexOf(step);
+    var plainStep = step === 'sensors' || step === 'generating'; // v2.190.0: the sensors step takes the same frame (thin header, pinned button), without the profile bar
+    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm' || profAt >= 0 || plainStep);
+    document.getElementById('setup').classList.toggle('prof', profAt >= 0 || plainStep);
+    var profEl = document.getElementById('setup-prof');
+    if (profEl) { profEl.hidden = profAt < 0 || step === 'profdone'; profEl.querySelectorAll('#setup-prof-bar i').forEach(function(seg, i) { seg.classList.toggle('on', i <= profAt); }); }
     if (step === 'welcome1') renderWelcomeInstall();
+    if (step === 'profdone') renderSetupProfile();
+    if (profAt >= 0) setupFootSync();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
       if (nameStepEl && !document.getElementById('invite-name-hint')) {
@@ -619,6 +735,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       if (attachPendingPin && attachPinCheckData) {
         if (gEl) gEl.textContent = 'Enter the PIN you use on your other device. It will be your PIN here too, so there is only one to remember.';
         if (lEl) lEl.textContent = 'Your PIN';
+        if (gEl) gEl.style.textAlign = 'left';
         buildNumpad('setup-numpad', 'setup-pin-display', 4, async (pin, reset, shake) => {
           var c = await atPinCheck(pin, attachPinCheckData.salt);
           if (c.hash === attachPinCheckData.hash) { attachFinishPin(pin); return; }
@@ -627,10 +744,13 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
         });
       } else {
         if (gEl && gEl.dataset.orig !== undefined) { gEl.innerHTML = gEl.dataset.orig; lEl.textContent = lEl.dataset.orig; }
+        // The two entries did not match: back to choosing, and say so in the one line under the heading.
+        if (gEl) { gEl.style.textAlign = ''; if (setupPinMismatch) gEl.textContent = 'Those did not match. Choose again.'; }
+        setupPinMismatch = false;
         buildNumpad('setup-numpad', 'setup-pin-display', 4, (pin, reset) => { setupPIN = pin; reset(); setupStep('confirm'); });
       }
     }
-    else if (step === 'confirm') buildNumpad('setup-confirm-numpad', 'setup-confirm-display', 4, async (pin, reset, shake) => { if (pin === setupPIN) { if (attachPendingPin) { attachFinishPin(pin); return; } state.pin = pin; setupStep(inviteOnboardingActive() ? 'name' : 'photo'); } else shake(); });
+    else if (step === 'confirm') buildNumpad('setup-confirm-numpad', 'setup-confirm-display', 4, async (pin, reset, shake) => { if (pin === setupPIN) { if (attachPendingPin) { attachFinishPin(pin); return; } state.pin = pin; setupStep(inviteOnboardingActive() ? 'name' : 'photo'); } else { shake(); setupPinMismatch = true; setTimeout(function() { setupStep('pin'); }, 500); } });
   }
 
   function setupChoose() {
@@ -644,7 +764,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const file = event.target.files[0]; if (!file) return;
     const isCamera = event.target.hasAttribute('capture');
     const reader = new FileReader();
-    reader.onload = e => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); const max = 400; let w = img.width, h = img.height; if (w > h) { if (w > max) { h = h * max / w; w = max; } } else { if (h > max) { w = w * max / h; h = max; } } c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); const du = c.toDataURL('image/jpeg', 0.8); state.declarations.photo = du; state.declarations.photoDate = new Date().toISOString(); state.declarations.photoSource = isCamera ? 'camera' : 'file'; const p = document.getElementById('setup-photo-preview'); p.innerHTML = '<img src="' + du + '">'; p.classList.add('has-photo'); }; img.src = e.target.result; };
+    reader.onload = e => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); const max = 400; let w = img.width, h = img.height; if (w > h) { if (w > max) { h = h * max / w; w = max; } } else { if (h > max) { w = w * max / h; h = max; } } c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); const du = c.toDataURL('image/jpeg', 0.8); state.declarations.photo = du; state.declarations.photoDate = new Date().toISOString(); state.declarations.photoSource = isCamera ? 'camera' : 'file'; const p = document.getElementById('setup-photo-preview'); p.innerHTML = '<img src="' + du + '">'; p.classList.add('has-photo'); const rt = document.getElementById('setup-photo-retake'); if (rt) rt.style.display = ''; setupFootSync(); }; img.src = e.target.result; };
     reader.readAsDataURL(file); event.target.value = '';
   }
   function submitDeclarations() {
@@ -984,6 +1104,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function renderSkillsList(prefix) {
+    if (prefix === 'setup') setTimeout(setupFootSync, 0);
     const container = document.getElementById(prefix + '-skills-list');
     container.innerHTML = '';
     if (prefix === 'edit') {
@@ -1089,7 +1210,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       checkPendingInvite();
       return;
     }
-    setupStep('done');
+    // v2.192.0 (Michael, Dec 1: the success screen "should most probably not exist... you just go
+    // to the home screen at that point"): setup ends on Home. The old Done screen's three choices
+    // are already there: the Exchange button, and the line into Getting started.
+    completeSetupWrapped();
   }
   function completeSetup() { showScreen('home'); refreshHome(); showPendingUpdateBanner(); checkPingOnOpen(); handleIncomingPayload(); } // v2.159.0: a scan link that arrived before the chain existed is handled now, not swallowed
 
@@ -1293,7 +1417,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   function atNewCode() { var b = crypto.getRandomValues(new Uint8Array(4)); return Array.from(b).map(function(x) { return PAIR_CHARS[x % PAIR_CHARS.length]; }).join(''); }
 
   // ---- New device ----
-  function attachNewStart() { atStopPoll(); AT = AT && AT.role === 'new' ? AT : { role: 'new' }; atNewName(); }
+  function attachNewStart() { if (PREVIEW) { previewEnd(); return; } atStopPoll(); AT = AT && AT.role === 'new' ? AT : { role: 'new' }; atNewName(); }
   function atNewName() {
     atStopPoll();
     var v = (AT && AT.label) || detectDeviceType();
@@ -2019,6 +2143,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (_lr.step < l.steps.length - 1) { _lr.step++; lrRenderStep(); return; }
     lrMark(_lr.les); _lr.done = true; lrRenderDone();
     lrRenderModule(); lrRenderHome();
+    try { renderHomeStartLine(); } catch (e) {}
   }
   function lrBack() {
     if (_lr.done || _lr.step === 0) { mcClose(); return; }
@@ -2503,7 +2628,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var parts = [];
     if (_sensor.battery) parts.push('battery'); if (_sensor.network) parts.push('network');
     if (_sensor.light !== null) parts.push('light'); if (_sensor.pressure !== null) parts.push('pressure');
-    h += '<p class="exs-cap" style="margin:8px 0 6px">' + (parts.length ? 'Also captured automatically: ' + parts.join(', ') + '. ' : '') + 'Only hashes are stored. Raw data never leaves your device.</p>';
+    h += '<p class="exs-cap" style="margin:8px 0 6px">' + (parts.length ? 'Also captured automatically: ' + parts.join(', ') + '. ' : '') + 'Sensor readings are kept only as hashes. Your location, when it is on, is kept as it is with each exchange, on your phone and on the other person\u2019s; no server sees it.</p>';
     h += stRow('What your phone contributes', 'The signals behind your shield, and how each one reads', 'App.secSignals()');
     // Keys
     h += '<div class="exs-cap mc-group">Your key</div>';
@@ -2954,10 +3079,10 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function inviteViaText() {
-    const url = appendWitnessSuggestionsToShareUrl(getAppBase());
-    const msg = 'Try the Human Exchange Protocol \u2014 record your cooperative acts. ' + url;
+    const url = getShareLink();
+    const msg = 'Install HEP, the Human Exchange Protocol: ' + url;
     if (navigator.share) { navigator.share({ title: 'Human Exchange Protocol', text: msg }).catch(() => {}); }
-    else { navigator.clipboard.writeText(msg).then(() => toast('Link copied \u2014 paste in a message')).catch(() => toast('Could not copy')); }
+    else { navigator.clipboard.writeText(msg).then(() => toast('Link copied. Paste it in a message.')).catch(() => toast('Could not copy')); }
   }
 
   function inviteViaQR() { openShare(); }
@@ -3168,6 +3293,27 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     b.innerHTML = h;
     hero.appendChild(b);
   }
+  // v2.189.0 (Michael, Dec 1): onboarding is Learn's Getting started module. Home carries one quiet
+  // line into it until every lesson there has been read; then the line goes and the lessons stay
+  // in Learn. A count of lessons read, in Learn's own words, never a percentage and never anything
+  // about the person's record. Nothing is blocked: an exchange can start whether or not it is read.
+  function renderHomeStartLine() {
+    var existing = document.getElementById('home-start-line');
+    if (existing) existing.remove();
+    if (!state.initialized) return;
+    if (!lessonsReady) { loadLessons().then(function() { if (lessonsReady) renderHomeStartLine(); }); return; }
+    var m = lrModByKey('start'); if (!m || !(m.lessons || []).length) return;
+    var done = lrRead(), n = m.lessons.length, r = m.lessons.filter(function(k) { return done[k]; }).length;
+    if (r >= n) return;
+    var hero = document.querySelector('#tab-home-content .home-hero');
+    if (!hero) return;
+    var b = document.createElement('div');
+    b.id = 'home-start-line'; b.className = 'home-backup';
+    b.innerHTML = '<div class="exs-cap" style="text-align:center">' + (r === 0 ? 'A few things are worth learning when you have a moment.' : 'Getting started: ' + r + ' of ' + n + ' lessons read') + '</div>' +
+      '<button class="exs-save" onclick="App.lrOpenFromHome()">' + (r === 0 ? 'Getting started' : 'Continue') + '</button>';
+    hero.appendChild(b);
+  }
+  function lrOpenFromHome() { openWallet(); _mcFromHome = true; lrOpenModule('start'); }
   function renderHomeCloseTrace() {
     var existing = document.getElementById('home-close-trace'); if (existing) existing.remove();
     var hero = document.querySelector('#tab-home-content .home-hero'); if (!hero) return;
@@ -3501,7 +3647,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       html += '<p>As you cooperate with people, your acts will appear here. Each one can be reused with a single tap.</p>';
       html += '<button class="btn btn-primary" onclick="App.coopNewAct()">Start your first act</button>';
       html += '<button class="coop-receive-btn" style="margin-top:12px;" onclick="App.coopReceiveProposal()">Receive a proposal</button>';
-      html += '<button class="coop-receive-btn" style="margin-top:8px;" onclick="App.closeModal(\'cooperate\'); App.openInvite()">Invite someone new</button>';
+      html += '<button class="coop-receive-btn" style="margin-top:8px;" onclick="App.shareApp()">Share HEP with someone new</button>';
       html += '</div>';
       body.innerHTML = html;
       showModal('cooperate');
@@ -3573,8 +3719,8 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const inviteBtn = document.createElement('button');
     inviteBtn.className = 'coop-receive-btn';
     inviteBtn.style.marginTop = '8px';
-    inviteBtn.textContent = 'Invite someone new';
-    inviteBtn.addEventListener('click', () => { closeModal('cooperate'); openInvite(); });
+    inviteBtn.textContent = 'Share HEP with someone new';
+    inviteBtn.addEventListener('click', () => { shareApp(); });
     body.appendChild(inviteBtn);
 
     // Reusable acts below
@@ -9506,25 +9652,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // --- Share / Onboarding ---
   function openShare() {
     showModal('share');
-    const baseUrl = appendWitnessSuggestionsToShareUrl(getAppBase());
-    const refUrl = appendWitnessSuggestionsToShareUrl(getAppBase() + '?ref=' + state.fingerprint);
+    const baseUrl = getShareLink();
     document.getElementById('share-url').textContent = baseUrl;
-    document.getElementById('share-url-ref').textContent = refUrl;
     try { QR.generate(baseUrl, document.getElementById('share-qr'), 280); } catch(e) {}
   }
 
   function copyShareLink() {
-    navigator.clipboard.writeText(appendWitnessSuggestionsToShareUrl(getAppBase())).then(() => toast('Link copied')).catch(() => toast('Could not copy'));
+    navigator.clipboard.writeText(getShareLink()).then(() => toast('Link copied')).catch(() => toast('Could not copy'));
   }
 
-  function copyShareLinkRef() {
-    const url = appendWitnessSuggestionsToShareUrl(getAppBase() + '?ref=' + state.fingerprint);
-    navigator.clipboard.writeText(url).then(() => toast('Introduction link copied')).catch(() => toast('Could not copy'));
-  }
+  // v2.188.0: the introduction link (it carried this chain's fingerprint) is retired; one link only.
+  function copyShareLinkRef() { copyShareLink(); }
 
   function shareViaSystem() {
     if (navigator.share) {
-      navigator.share({ title: 'Human Exchange Protocol', text: 'Record your cooperative acts. The value trust creates.', url: appendWitnessSuggestionsToShareUrl(getAppBase()) }).catch(() => {});
+      navigator.share({ title: 'Human Exchange Protocol', text: 'Install HEP, the Human Exchange Protocol.', url: getShareLink() }).catch(() => {});
     } else { copyShareLink(); }
   }
 
@@ -9561,6 +9703,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
   // True only during onboarding of a person who arrived via an invite.
   function inviteOnboardingActive() {
+    if (PREVIEW) return false;
     return !state.initialized && hasPendingInvite();
   }
 
@@ -10659,15 +10802,29 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     return CANONICAL_APP_URL;
   }
 
+  // v2.188.0 (Michael, Dec 1): every share is the same door. A link, a text or a scanned code
+  // all open the website's install page, which reads the device and shows its steps, exactly as
+  // if the person had gone to the website themselves. The link carries nothing: no exchange, no
+  // code, no fingerprint, no server list. A first exchange starts the ordinary way, after setup.
+  var INSTALL_PAGE_URL = 'https://humanexchangeprotocol.org/install.php';
+  function getShareLink() {
+    return INSTALL_PAGE_URL + (window.location.pathname.indexOf('/dev/') === 0 ? '?v=dev' : '');
+  }
+  // Every old "invite" button lands here: the Share screen.
+  function shareApp() {
+    try { closeModal('cooperate'); } catch (_) {}
+    try { if (document.getElementById('exchange-overlay').classList.contains('active')) closeExchange(); } catch (_) {}
+    setTimeout(function() { switchTab('share'); }, 150);
+  }
+
   function b64Encode(str) { return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function b64Decode(str) { str = str.replace(/-/g, '+').replace(/_/g, '/'); while (str.length % 4) str += '='; return atob(str); }
 
   function checkReferral() {
     const params = new URLSearchParams(window.location.search);
     const ref = params.get('ref');
-    if (ref && ref.length === 16) {
-      state.referrer = ref;
-    }
+    // v2.188.0 (Michael, Dec 1): the introduction link is retired; an old one is ignored.
+    if (ref) console.log('[share] old introduction link ignored (retired in v2.188.0)');
     // v2.145.0 (Michael, Oct 15): the QR and offline exchange links (hs, cf, st) are
     // retired until the path is rebuilt to the session standard (registry, Component 1:
     // signatures checked, key bound to fingerprint, act hash and both signatures carried,
@@ -10701,22 +10858,14 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // reference. Persist it immediately -- the URL is stripped below,
     // and for a brand-new person redemption happens minutes from now,
     // at onboarding completion. One pending invite; a newer scan wins.
+    // v2.188.0 (Michael, Dec 1: "remove the pass along an exchange in a person's first
+    // transaction"): an invite link no longer carries an exchange. An old one is ignored, and
+    // one that was waiting on this device is dropped. A person sets up first; the exchange
+    // starts the ordinary way afterwards. (An exchange already redeemed and under way is
+    // left alone: REDEEMED_INVITE_KEY.)
     const pi = params.get('pi');
-    if (pi && /^[ACDEFGHJKMNPQRTUVWXYZ]{10}$/.test(pi)) {
-      try {
-        const pw = b64Decode(params.get('pw') || '');
-        if (/^https?:\/\//i.test(pw)) {
-          localStorage.setItem(PENDING_INVITE_KEY, JSON.stringify({
-            pi: pi,
-            pw: pw.trim().replace(/\/+$/, ''),
-            pf: (params.get('pf') || '').trim(),
-            pn: (params.get('pn') || '').trim().slice(0, 80),
-            ts: Date.now(),
-          }));
-          console.log('[invite] Pending invite stored for pipe ' + pi);
-        }
-      } catch(e) { console.log('[invite] Could not parse invite cargo:', e.message); }
-    }
+    if (pi) console.log('[invite] old invite link ignored (retired in v2.188.0)');
+    try { localStorage.removeItem(PENDING_INVITE_KEY); } catch (_) {}
     // Clean URL without reload
     // v2.145.2: hs, cf and st were removed with the retired links; this line still read them and threw at every load.
     if (ref || cv || hw || pi || params.get('hs') || params.get('cf') || params.get('st') || params.get('o1') || params.get('o2') || params.get('o3')) {
@@ -11184,6 +11333,12 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   let deferredInstallPrompt = null;
 
   function setupInstallPrompt() {
+    if (PREVIEW) {
+      // The real browser's prompt is not the previewed browser's: show the banner where that browser would.
+      if (previewHasPrompt()) document.getElementById('install-banner').classList.add('show');
+      setTimeout(renderWelcomeInstall, 0);
+      return;
+    }
     // Android/Chrome — capture the native install prompt
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
@@ -11201,6 +11356,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function installApp() {
+    if (PREVIEW) { toast('Preview: the browser\u2019s own install box opens here'); return; }
     if (deferredInstallPrompt) {
       deferredInstallPrompt.prompt();
       deferredInstallPrompt.userChoice.then(choice => {
@@ -11218,6 +11374,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   function dismissInstall() {
     document.getElementById('install-banner').classList.remove('show');
+    if (PREVIEW) return;
     localStorage.setItem('hcp_dev_install_dismissed', '1');
   }
 
@@ -11229,6 +11386,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   // Returns 'installed' (already in standalone), 'ios', 'android', or 'desktop'
   function detectInstallPlatform() {
+    if (PREVIEW) {
+      if (PREVIEW.icon) return 'installed';
+      if (PREVIEW.os === 'ios' || PREVIEW.os === 'ipad') return 'ios';
+      return PREVIEW.os === 'android' ? 'android' : 'desktop';
+    }
     const ua = navigator.userAgent;
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     if (isStandalone) return 'installed';
@@ -11242,6 +11404,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // On an iPhone or iPad: is this Safari, or a browser we can name that is not?
   // Returns '' for Safari (or anything that looks exactly like it), else a name.
   function iosOtherBrowserName() {
+    if (PREVIEW) return PREVIEW_IOS_NAMES[PREVIEW.browser] || '';
     const ua = navigator.userAgent;
     if (/FBAN|FBAV|FB_IAB/.test(ua)) return 'Facebook';
     if (/Instagram/.test(ua)) return 'Instagram';
@@ -11274,9 +11437,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     dots: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>',
     share: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3.5"/><path d="M8 7l4-4 4 4"/><path d="M8 10.5H6.5a1.5 1.5 0 0 0-1.5 1.5v7a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>',
     plus: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg>',
-    add: '<span style="font-weight:600; font-size:var(--fs-caption);">Add</span>'
+    add: '<span style="font-weight:600; font-size:var(--fs-caption);">Add</span>',
+    hep: '<span style="font-weight:700; font-size:11px; letter-spacing:0.5px;">HEP</span>'
   };
   function safariMajorVersion() {
+    if (PREVIEW) return PREVIEW.safari;
     const m = /Version\/(\d+)/.exec(navigator.userAgent);
     return m ? parseInt(m[1], 10) : 0;
   }
@@ -11284,21 +11449,25 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const other = iosOtherBrowserName();
     if (other) {
       return '<p style="margin:0 0 12px 0;">You are in ' + other + '. On an iPhone or iPad, HEP is saved from Safari.</p>' +
-        '<a class="btn btn-primary" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
+        '<a class="btn btn-primary" style="display:block; text-align:center; text-decoration:none;" href="' + (PREVIEW ? plainAppAddress() + '?as=' + PREVIEW.os + '-safari' : 'x-safari-' + plainAppAddress()) + '">Open in Safari</a>' +
         '<button class="wi-quiet" onclick="App.copyAppAddress(this)">Copy link</button>';
     }
     const row = (n, icon, text, small) => '<div class="wi-row"><span class="wi-n">' + n + '</span><span class="wi-ic">' + WI_ICONS[icon] + '</span><span class="wi-tx">' + text + (small ? '<span class="wi-sm">' + small + '</span>' : '') + '</span></div>';
     const v = safariMajorVersion();
     let rows;
+    // Wording checked against current how-to pages (Dec 1, 2026): the list has to be scrolled to reach
+    // Add to Home Screen, Add sits at the top right, and after Add the device goes to its Home Screen
+    // by itself, so what to do next is said here, before the person leaves this page.
+    const last = (n) => row(n, 'hep', 'Check that <strong>HEP</strong> is on your Home Screen', 'Swipe through your Home Screen until you find the HEP icon. Then tap it to start.');
     if (v && v < 26) {
       rows = row(1, 'share', 'Tap <strong>Share</strong>', 'At the bottom of the screen.') +
         row(2, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Scroll down the list to find it.') +
-        row(3, 'add', 'Tap <strong>Add</strong>');
+        row(3, 'add', 'Tap <strong>Add</strong>', 'At the top right.') + last(4);
     } else {
-      rows = row(1, 'dots', 'Tap the <strong>three dots</strong>', 'Beside the address bar.') +
+      rows = row(1, 'dots', 'Tap the <strong>three dots</strong>', 'Beside the address bar. If you already see Share, go to step 2.') +
         row(2, 'share', 'Tap <strong>Share</strong>') +
-        row(3, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Leave "Open as Web App" on.') +
-        row(4, 'add', 'Tap <strong>Add</strong>');
+        row(3, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Scroll down the list to find it.') +
+        row(4, 'add', 'Tap <strong>Add</strong>', 'At the top right. Leave "Open as Web App" on.') + last(5);
     }
     return rows;
   }
@@ -11384,7 +11553,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const platform = detectInstallPlatform();
     // On an iPhone or iPad an earlier "continue in browser" choice no longer
     // opens the way: the tab does not create a chain (ruled Nov 30, 2026).
-    if (platform === 'installed' || (platform !== 'ios' && localStorage.getItem('hcp_dev_skip_install'))) {
+    if (platform === 'installed' || (!PREVIEW && platform !== 'ios' && localStorage.getItem('hcp_dev_skip_install'))) {
       setupStep('pin');
     } else {
       document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
@@ -11404,12 +11573,19 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   // --- Init ---
   function isDesktopBrowser() {
+    if (PREVIEW) return !PREVIEW.icon && { windows: 1, mac: 1, linux: 1, chromeos: 1 }[PREVIEW.os] === 1;
     var hasTouchScreen = navigator.maxTouchPoints > 0;
     var isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     return !hasTouchScreen && !isStandalone;
   }
 
 function init() {
+    if (PREVIEW) {
+      var pt = document.createElement('div');
+      pt.setAttribute('style', 'position:fixed; right:6px; top:4px; z-index:99997; font-size:10px; line-height:1; color:var(--text-faint, #999); pointer-events:none;');
+      pt.textContent = 'Preview. Nothing is saved.';
+      document.body.appendChild(pt);
+    }
     // Kick off lesson content fetch immediately. Promise resolves before user
     // can reach the Learn tab in normal flow; consumers gate on lessonsReady
     // and retry once the promise resolves if not yet loaded.
@@ -11474,6 +11650,7 @@ function init() {
     // signed peer list and log the outcome. Delayed by 5s so it does
     // not contend with initial UI render. Fire-and-forget; the
     // function swallows its own errors.
+    if (PREVIEW) return;
     setTimeout(function() { checkSeedWitnessSignedPeers(); }, 5000);
     // C.2.1 deferred attestation retry: walk the pending-attestations
     // queue and resubmit each record to the currently-configured
@@ -11559,20 +11736,9 @@ function init() {
   // Start screen invite buttons. Interim: they open the existing invite
   // pipe, which carries its own code; unifying it with the Start code is
   // an open question for Michael.
-  function exInviteQR() {
-    closeExchange();
-    setTimeout(function() { openInvite(); }, 150);
-  }
-  async function exSendInvite() {
-    closeExchange();
-    openInvite();
-    try { await createInvitePipe('single'); } catch(_) {}
-    var open = loadOpenPipe();
-    if (!open || !open.inviteUrl) return;
-    var msg = 'Join me on the Human Exchange Protocol: ' + open.inviteUrl;
-    if (navigator.share) { navigator.share({ title: 'Human Exchange Protocol', text: msg }).catch(function() {}); }
-    else if (navigator.clipboard) { navigator.clipboard.writeText(open.inviteUrl).then(function() { toast('Invite link copied'); }).catch(function() {}); }
-  }
+  // v2.188.0: these opened an invite that carried the exchange; both now open Share.
+  function exInviteQR() { shareApp(); }
+  function exSendInvite() { shareApp(); }
 
   // === OFFLINE CODES: THREE SCANS, COUNTERSIGNED (v2.146.0, Michael Oct 15, registry Component 1) ===
   // No server reachable: the two phones show each other screens. Scan 1 carries the offer
@@ -12306,8 +12472,7 @@ function init() {
     html += '<div style="height:30px"></div>';
     html += '<div class="exs-wait"><i></i><span>Waiting for them to join</span></div>';
     html += '<div class="exs-grow"></div>';
-    html += '<button class="btn btn-secondary" style="width:100%;" onclick="App.exInviteQR()">Invite QR</button>';
-    html += '<button class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="App.exSendInvite()">Send invite</button>';
+    html += '<button class="exs-quiet" style="width:100%;" onclick="App.shareApp()">They need the app first? Share HEP</button>';
     document.getElementById('ex-connect-content').innerHTML = html;
 
     // Post to server immediately
@@ -15993,6 +16158,7 @@ function init() {
     el.innerHTML = html;
     // v2.110.1: every Home redraw brings the Record keeping / backup line back (switching to Home used to drop it until a reload).
     try { renderBrowserStorageBanner(); } catch (e) {}
+    try { renderHomeStartLine(); } catch (e) {}
     // v2.153.2 (Michael, Oct 16 walk): same bug as v2.110.1 for the Waiting line and the dev hop trace. Switching
     // to the Home tab rebuilt the hero without them, so they flashed on refreshHome and vanished a moment later.
     try { renderHomeWaitingLine(); } catch (e) {}
@@ -16019,21 +16185,18 @@ function init() {
   function renderShareTab() {
     var el = document.getElementById('tab-share-content');
     if (!el) return;
-    var baseUrl = appendWitnessSuggestionsToShareUrl(getAppBase());
-    var refUrl = appendWitnessSuggestionsToShareUrl(getAppBase() + '?ref=' + state.fingerprint);
+    var baseUrl = getShareLink();
 
     // v2.130.0 (Michael, Oct 6 walk: Share was not on the design standard). A reading screen: title, plain
     // rows of text left-aligned, the code drawn in the middle, one primary action; no cards, no capitals.
     var html = '<div class="exs-sheet-head" style="position:static;margin:0;padding:6px 0 10px;background:none"><div class="exs-h">Share HEP</div></div>';
-    html += '<p class="exs-body" style="margin:0 0 18px">Let someone scan this code, or send them the link. They open it and HEP is on their phone.</p>';
+    html += '<p class="exs-body" style="margin:0 0 18px">Let someone scan this code, or send them the link. It opens the install page, which shows the steps for their phone.</p>';
     html += '<div class="qr-container" style="display:flex; justify-content:center; margin:0 0 18px;"><canvas id="share-tab-qr"></canvas></div>';
     html += '<div class="exs-cap" style="margin-bottom:6px">The link</div>';
     html += '<div class="share-url" id="share-tab-url" style="margin-bottom:16px;word-break:break-all;">' + esc(baseUrl) + '</div>';
     html += '<button class="btn btn-primary" style="width:100%; margin-bottom:6px;" onclick="App.shareViaSystem()">Share the link</button>';
     html += '<button class="exs-quiet" style="width:100%;" onclick="App.copyShareLink()">Copy link</button>';
-    html += '<div class="exs-cap mc-group">Introduce them with a first exchange</div>';
-    html += '<p class="exs-body" style="margin:0 0 12px">This link carries who you are, so their first exchange can be with you while they learn how it works.</p>';
-    html += '<button class="exs-quiet" style="width:100%;" onclick="App.copyShareLinkRef()">Copy introduction link</button>';
+    html += '<p class="exs-body" style="margin:18px 0 0">Once they are set up, the two of you can start an exchange.</p>';
 
     el.innerHTML = html;
 
@@ -17925,8 +18088,8 @@ function init() {
     html += '<div class="exs-door-sub">You show a code, they enter it.</div>';
     html += '<button class="exs-door" onclick="App.exJoinExchange()">Join</button>';
     html += '<div class="exs-door-sub">They show a code, you enter it.</div>';
-    html += '<button class="exs-door" onclick="App.closeModal(\'exchange\'); App.openInvite()">Invite</button>';
-    html += '<div class="exs-door-sub">Send a link to someone who is not here.</div>';
+    html += '<button class="exs-door" onclick="App.shareApp()">Share HEP</button>';
+    html += '<div class="exs-door-sub">They need the app first. Send them the link.</div>';
     html += '<div class="exs-grow"></div>';
     html += '<button class="exs-quiet" onclick="App.closeExchange()">Not now</button>';
     document.getElementById('ex-connect-content').innerHTML = html;
@@ -18026,7 +18189,7 @@ function init() {
     openWallet, mcOpen, mcClose, mcWaveMode, mcWaveIv, mcPeopleIv, openRecentActs, filterRecentActs,
     openPending, deletePendingItem, deleteAllPending, resumePending, clearPrefill,
     togglePasteMode, inviteViaText, inviteViaQR,
-    openShare, copyShareLink, copyShareLinkRef, shareViaSystem, openInvite, closeInvitePipe, invitePipeConnect, createInvitePipe, roomStartExchange, roomBackToQueue, inviteStartFresh,
+    openShare, shareApp, lrOpenFromHome, copyShareLink, copyShareLinkRef, shareViaSystem, openInvite, closeInvitePipe, invitePipeConnect, createInvitePipe, roomStartExchange, roomBackToQueue, inviteStartFresh,
     openLearn, learnOpen, learnBack, learnPrev, learnNext, calUpdate,
     openLessonTile, lessonClose, lessonNext, lessonPrev,
     openDeclarationsEdit, closeDeclarationsEdit, openLearnFromAccount, openStanding, stOpen, acPreview, acPList, secOpen, ofOpen, ofEdit, ofPrice, ofTimeUnit, ofUnitField, ofSave, ofRemove, ofPick, ofPickSet, ofPickDecl, exQtyInput, exQtyDone, pkEdit, pkFromList, pkAddItem, pkLine, pkLineTot, pkLineSave, pkLineRemove, pkSave, pkRemove, secSignals, sigAll, sigOne, sigTech, lrOpenModule, lrOpenLesson, lrNext, lrBack, lrContinue, dcOpenCV, dcCloseCV, dcOpenPreview, dcOpenPList, dcCloseSheet, editCapturePhoto, editUploadPhoto, handleEditPhotoFile, saveDeclarationsEdit,
@@ -18038,7 +18201,7 @@ function init() {
     toggleOperatorSurface, openAddWitnessModal, verifyAndAddWitness, confirmRemoveWitness,
     exportBackup: bkOpenHome, recOpen, recOpenHome, recSyncHome, recBackupInline, bkSavedSheet, recClose, recDev, recBkOpen, bkOpenHome, recBackup, faqOpen, importBackup: importBackupAction, handleImportFile, openBackupInfo, closeBackupInfo, closeImportSheet, importChooseFile, importBackUpFirst,
     changePIN, installFromSettings, forceUpdate, dismissUpdateBanner, deleteChain, closeModal,
-    installApp, dismissInstall, skipInstallFirst, copyAppAddress, welcomeInstallAdded, renderWelcomeInstall,
+    installApp, dismissInstall, skipInstallFirst, copyAppAddress, welcomeInstallAdded, renderWelcomeInstall, setupFootSync, setupNameNext,
   };
 })();
 
