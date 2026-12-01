@@ -11265,46 +11265,79 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     } else { window.prompt('Copy this link', a); }
   }
 
-  // The iPhone/iPad steps, in the website's words. Used on the welcome screen
-  // and on the install-first step.
+  // The iPhone/iPad steps: a few words and a picture of each thing to tap.
+  // Used on the welcome screen and on the install-first step.
+  // Safari 26 and later keeps Share behind the three dots beside the address
+  // bar; earlier versions show Share in the bottom bar. The version is read
+  // from Safari's own "Version/NN" (the iOS number in the user agent is frozen).
+  const WI_ICONS = {
+    dots: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>',
+    share: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3.5"/><path d="M8 7l4-4 4 4"/><path d="M8 10.5H6.5a1.5 1.5 0 0 0-1.5 1.5v7a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg>',
+    add: '<span style="font-weight:600; font-size:var(--fs-caption);">Add</span>'
+  };
+  function safariMajorVersion() {
+    const m = /Version\/(\d+)/.exec(navigator.userAgent);
+    return m ? parseInt(m[1], 10) : 0;
+  }
   function iosInstallStepsHtml() {
-    const ol = (items) => '<ol style="margin:0 0 0 20px; padding:0;">' + items.map(i => '<li style="margin-bottom:8px;">' + i + '</li>').join('') + '</ol>';
     const other = iosOtherBrowserName();
     if (other) {
       return '<p style="margin:0 0 12px 0;">You are in ' + other + '. On an iPhone or iPad, HEP is saved from Safari.</p>' +
-        '<a class="btn" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
-        '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:8px;" onclick="App.copyAppAddress(this)">Copy link</button>' +
-        '<p style="margin:8px 0 0 0; color:var(--text-dim);">If the button does nothing, tap Copy link and paste it in Safari.</p>';
+        '<a class="btn btn-primary" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
+        '<button class="wi-quiet" onclick="App.copyAppAddress(this)">Copy link</button>';
     }
-    return ol([
-      'Tap the <strong>Share</strong> button (the square with an arrow pointing up).',
-      'Scroll down and tap <strong>Add to Home Screen</strong>. If you see a switch called "Open as Web App", leave it on.',
-      'Tap <strong>Add</strong>.',
-      'Close Safari. Open HEP from the new icon on your Home Screen, and start there.'
-    ]) + '<p style="margin:8px 0 0 0; color:var(--text-dim);">No "Add to Home Screen" in the list? Then this is not Safari. Copy the link, open Safari, and paste it there.</p>' +
-      '<button class="btn" style="background:none; color:var(--accent); text-decoration:underline; margin-top:4px;" onclick="App.copyAppAddress(this)">Copy link</button>';
+    const row = (n, icon, text, small) => '<div class="wi-row"><span class="wi-n">' + n + '</span><span class="wi-ic">' + WI_ICONS[icon] + '</span><span class="wi-tx">' + text + (small ? '<span class="wi-sm">' + small + '</span>' : '') + '</span></div>';
+    const v = safariMajorVersion();
+    let rows;
+    if (v && v < 26) {
+      rows = row(1, 'share', 'Tap <strong>Share</strong>', 'At the bottom of the screen.') +
+        row(2, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Scroll down the list to find it.') +
+        row(3, 'add', 'Tap <strong>Add</strong>');
+    } else {
+      rows = row(1, 'dots', 'Tap the <strong>three dots</strong>', 'Beside the address bar.') +
+        row(2, 'share', 'Tap <strong>Share</strong>') +
+        row(3, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Leave "Open as Web App" on.') +
+        row(4, 'add', 'Tap <strong>Add</strong>');
+    }
+    return rows;
   }
   const IOS_INSTALL_WHY = 'Your record is kept only on this device, inside the HEP icon. A record started here in the browser would not be in the icon. So save HEP first, then open it from the icon and start there.';
 
   // The welcome screen. Opened from the icon: says so. Opened in a browser
-  // tab on an iPhone or iPad: the steps are right here and there is no Get
-  // started, because nothing begun in the tab reaches the icon. A page cannot
-  // ask whether an icon already exists, only whether it is running from one.
+  // tab on an iPhone or iPad: only the steps, with a picture of each thing to
+  // tap, and no Get started, because nothing begun in the tab reaches the
+  // icon. A page cannot ask whether an icon already exists, only whether it is
+  // running from one, so the person says "I've added it" and is told to close
+  // Safari and open the icon.
   function renderWelcomeInstall() {
     const box = document.getElementById('welcome-install');
     const go = document.getElementById('welcome-go');
     const ok = document.getElementById('welcome-installed');
-    if (!box || !go || !ok) return;
+    const setup = document.getElementById('setup');
+    if (!box || !go || !ok || !setup) return;
     const platform = detectInstallPlatform();
     box.style.display = 'none'; ok.style.display = 'none'; go.style.display = '';
+    setup.classList.remove('install-only');
     if (platform === 'installed') { ok.style.display = ''; return; }
     if (platform !== 'ios' || inviteOnboardingActive()) return;
     const other = iosOtherBrowserName();
-    document.getElementById('welcome-install-title').textContent = other ? 'First, open this in Safari' : 'Save HEP to your Home Screen first';
-    document.getElementById('welcome-install-why').textContent = IOS_INSTALL_WHY;
+    setup.classList.add('install-only');
+    document.getElementById('welcome-install-title').textContent = other ? 'First, open this in Safari' : 'Before you do anything, save HEP to your Home Screen';
     document.getElementById('welcome-install-steps').innerHTML = iosInstallStepsHtml();
+    document.getElementById('welcome-install-steps').style.display = '';
+    document.getElementById('welcome-install-done').style.display = 'none';
+    document.getElementById('welcome-install-added').style.display = other ? 'none' : '';
+    document.getElementById('welcome-install-foot').style.display = other ? 'none' : '';
     box.style.display = '';
     go.style.display = 'none';
+  }
+  function welcomeInstallAdded() {
+    document.getElementById('welcome-install-title').textContent = 'Now open HEP from its icon';
+    document.getElementById('welcome-install-steps').style.display = 'none';
+    document.getElementById('welcome-install-added').style.display = 'none';
+    document.getElementById('welcome-install-foot').style.display = 'none';
+    document.getElementById('welcome-install-done').style.display = '';
   }
 
   // Populates the install-first step for this device. The words mirror the
@@ -18005,7 +18038,7 @@ function init() {
     toggleOperatorSurface, openAddWitnessModal, verifyAndAddWitness, confirmRemoveWitness,
     exportBackup: bkOpenHome, recOpen, recOpenHome, recSyncHome, recBackupInline, bkSavedSheet, recClose, recDev, recBkOpen, bkOpenHome, recBackup, faqOpen, importBackup: importBackupAction, handleImportFile, openBackupInfo, closeBackupInfo, closeImportSheet, importChooseFile, importBackUpFirst,
     changePIN, installFromSettings, forceUpdate, dismissUpdateBanner, deleteChain, closeModal,
-    installApp, dismissInstall, skipInstallFirst, copyAppAddress,
+    installApp, dismissInstall, skipInstallFirst, copyAppAddress, welcomeInstallAdded, renderWelcomeInstall,
   };
 })();
 
