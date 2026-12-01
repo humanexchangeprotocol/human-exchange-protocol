@@ -11357,7 +11357,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // Wording checked against current how-to pages (Dec 1, 2026): the list has to be scrolled to reach
     // Add to Home Screen, Add sits at the top right, and after Add the device goes to its Home Screen
     // by itself, so what to do next is said here, before the person leaves this page.
-    const last = (n) => row(n, 'hep', 'Open <strong>HEP</strong> from its new icon', 'Your device goes to the Home Screen. Tap HEP there.');
+    const last = (n) => row(n, 'hep', 'Check that <strong>HEP</strong> is on your Home Screen', 'Swipe through your Home Screen until you find the HEP icon. Then tap it to start.');
     if (v && v < 26) {
       rows = row(1, 'share', 'Tap <strong>Share</strong>', 'At the bottom of the screen.') +
         row(2, 'plus', 'Tap <strong>Add to Home Screen</strong>', 'Scroll down the list to find it.') +
