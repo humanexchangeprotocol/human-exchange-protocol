@@ -207,6 +207,18 @@ input, textarea, select { font-family: var(--font); font-size: 17px; outline: no
 #setup .step .guidance { text-align: left; color: var(--text-dim); font-size: var(--fs-body); line-height: 1.55; margin-bottom: 14px; }
 #setup .step .guidance strong { color: var(--text); font-weight: 500; }
 .welcome-icon { font-size: 40px; margin-bottom: 12px; display: block; }
+/* v2.176.0: the welcome screen in a browser tab on an iPhone or iPad is only the steps */
+#setup.install-only > .subtitle, #setup.install-only .welcome-icon-svg, #setup.install-only #setup-welcome1 > .guidance { display: none; }
+#setup.install-only > h1 { font-size: var(--fs-label); margin-bottom: 14px; }
+.wi-title { color: var(--accent) !important; font-weight: 600; font-size: var(--fs-title) !important; line-height: 1.3 !important; margin-bottom: 14px !important; }
+.wi-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); }
+.wi-n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 600; font-size: var(--fs-caption); display: flex; align-items: center; justify-content: center; }
+.wi-ic { flex: none; width: 46px; height: 40px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--accent); display: flex; align-items: center; justify-content: center; }
+.wi-tx { font-size: var(--fs-body); color: var(--text); line-height: 1.3; }
+.wi-sm { display: block; font-size: var(--fs-caption); color: var(--text-dim); }
+.wi-done { color: var(--text) !important; font-size: var(--fs-body) !important; }
+.wi-foot { margin-top: 14px; font-size: var(--fs-caption); color: var(--text-dim); line-height: 1.4; }
+.wi-quiet { background: none; color: var(--accent); text-decoration: underline; font-size: var(--fs-caption); padding: 8px 0; display: block; }
 .welcome-icon-svg { width: 64px; height: 64px; margin: 0 auto 12px; display: block; color: var(--accent); }
 .welcome-dots { display: flex; justify-content: center; gap: 8px; margin-bottom: 16px; }
 .welcome-dots .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); transition: background 0.2s; }
@@ -1344,8 +1356,20 @@ button.exs-stack.single { cursor: pointer; }
     <div class="guidance" style="text-align:center; font-size:17px; line-height:1.6; color:var(--text); margin-bottom:32px;">
       An ancient practice, with a modern memory.
     </div>
+    <!-- v2.175.0: opened from its icon, it says so; opened in a browser tab on an iPhone or iPad, the steps are here and there is no Get started -->
+    <div id="welcome-installed" style="display:none; text-align:center; color:var(--text-dim); font-size:var(--fs-caption); margin:-16px 0 24px;">HEP is saved on this device. You are in the right place.</div>
+    <div id="welcome-install" style="display:none; text-align:left;">
+      <p id="welcome-install-title" class="wi-title"></p>
+      <div id="welcome-install-steps"></div>
+      <button id="welcome-install-added" class="btn btn-primary" style="margin-top:16px;" onclick="App.welcomeInstallAdded()">I've added it</button>
+      <div id="welcome-install-done" style="display:none;">
+        <p class="wi-done">Close Safari. Find the HEP icon on your Home Screen and open it. Start there.</p>
+        <button class="wi-quiet" onclick="App.renderWelcomeInstall()">Show the steps again</button>
+      </div>
+      <div id="welcome-install-foot" class="wi-foot">No "Add to Home Screen" in the list? This is not Safari. <button class="wi-quiet" style="display:inline; padding:0; margin:0;" onclick="App.copyAppAddress(this)">Copy link</button> and open it in Safari.</div>
+    </div>
     <!-- v2.105.0 (Michael, Oct 5): one door on arrival; the choice comes after it -->
-    <button class="btn btn-primary" onclick="App.setupChoose()">Get started</button>
+    <button id="welcome-go" class="btn btn-primary" onclick="App.setupChoose()">Get started</button>
   </div>
 
   <!-- CHOOSE (v2.105.0): new chain, attach this device, or restore a backup -->
