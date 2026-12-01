@@ -660,12 +660,14 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   // --- Setup ---
   let setupPIN = '';
+  let setupPinMismatch = false;
 
   function setupStep(step) {
     document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
     document.getElementById('setup').scrollTop = 0;
+    document.getElementById('setup').classList.toggle('pin-only', step === 'pin' || step === 'confirm');
     if (step === 'welcome1') renderWelcomeInstall();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
@@ -680,6 +682,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       if (attachPendingPin && attachPinCheckData) {
         if (gEl) gEl.textContent = 'Enter the PIN you use on your other device. It will be your PIN here too, so there is only one to remember.';
         if (lEl) lEl.textContent = 'Your PIN';
+        if (gEl) gEl.style.textAlign = 'left';
         buildNumpad('setup-numpad', 'setup-pin-display', 4, async (pin, reset, shake) => {
           var c = await atPinCheck(pin, attachPinCheckData.salt);
           if (c.hash === attachPinCheckData.hash) { attachFinishPin(pin); return; }
@@ -688,10 +691,13 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
         });
       } else {
         if (gEl && gEl.dataset.orig !== undefined) { gEl.innerHTML = gEl.dataset.orig; lEl.textContent = lEl.dataset.orig; }
+        // The two entries did not match: back to choosing, and say so in the one line under the heading.
+        if (gEl) { gEl.style.textAlign = ''; if (setupPinMismatch) gEl.textContent = 'Those did not match. Choose again.'; }
+        setupPinMismatch = false;
         buildNumpad('setup-numpad', 'setup-pin-display', 4, (pin, reset) => { setupPIN = pin; reset(); setupStep('confirm'); });
       }
     }
-    else if (step === 'confirm') buildNumpad('setup-confirm-numpad', 'setup-confirm-display', 4, async (pin, reset, shake) => { if (pin === setupPIN) { if (attachPendingPin) { attachFinishPin(pin); return; } state.pin = pin; setupStep(inviteOnboardingActive() ? 'name' : 'photo'); } else shake(); });
+    else if (step === 'confirm') buildNumpad('setup-confirm-numpad', 'setup-confirm-display', 4, async (pin, reset, shake) => { if (pin === setupPIN) { if (attachPendingPin) { attachFinishPin(pin); return; } state.pin = pin; setupStep(inviteOnboardingActive() ? 'name' : 'photo'); } else { shake(); setupPinMismatch = true; setTimeout(function() { setupStep('pin'); }, 500); } });
   }
 
   function setupChoose() {

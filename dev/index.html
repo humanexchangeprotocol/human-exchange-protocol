@@ -210,6 +210,9 @@ input, textarea, select { font-family: var(--font); font-size: 17px; outline: no
 /* v2.176.0: the welcome screen in a browser tab on an iPhone or iPad is only the steps */
 #setup.install-only > .subtitle, #setup.install-only .welcome-icon-svg, #setup.install-only #setup-welcome1 > .guidance { display: none; }
 #setup.install-only > h1 { font-size: var(--fs-label); margin-bottom: 14px; }
+/* v2.180.0: the PIN view carries only its heading, the dots and the keypad; the app's name stays small above it */
+#setup.pin-only > .subtitle { display: none; }
+#setup.pin-only > h1 { font-size: var(--fs-label); margin-bottom: 28px; }
 .wi-title { color: var(--accent) !important; font-weight: 600; font-size: var(--fs-title) !important; line-height: 1.3 !important; margin-bottom: 14px !important; }
 .wi-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); }
 .wi-n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 600; font-size: var(--fs-caption); display: flex; align-items: center; justify-content: center; }
@@ -269,6 +272,8 @@ input, textarea, select { font-family: var(--font); font-size: 17px; outline: no
 .pin-dot.filled { background: var(--accent); border-color: var(--accent); }
 .pin-dot.error { border-color: var(--red); background: var(--red); }
 .pin-label { text-align: center; font-size: 18px; color: var(--text); font-weight: 500; margin-bottom: 20px; }
+.pin-label.pin-head { font-size: var(--fs-title); font-weight: 600; color: var(--accent); margin-bottom: 6px; }
+#setup .step .guidance.pin-sub { text-align: center; font-size: var(--fs-caption); line-height: 1.4; min-height: 1.4em; margin-bottom: 22px; }
 .numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 320px; width: 100%; margin: 0 auto; padding: 0 10px; }
 .numpad button { height: 68px; background: var(--bg-raised); color: var(--text); border-radius: var(--radius); font-size: 26px; font-weight: 500; transition: background 0.1s; border: 1px solid var(--border); }
 .numpad button:active { background: var(--accent-dim); }
@@ -1391,20 +1396,18 @@ button.exs-stack.single { cursor: pointer; }
     <div id="install-first-import" style="margin-top:16px; text-align:center;"><button class="btn" style="background:none; color:var(--accent); font-size: var(--fs-label); text-decoration:underline;" onclick="App.importBackup()">Recovering a previous chain? Import here</button></div>
   </div>
 
-  <!-- PIN -->
+  <!-- PIN: one fixed view for choosing and for entering again (Michael, Dec 1, 2026: obvious, simple, the keypad in the same place both times) -->
   <div id="setup-pin" class="step">
-    <div class="guidance">
-      First, let us secure your thread. Choose a PIN that you will remember. This is the only key to your identity. There is no recovery process, no reset email, no customer service. If you lose your PIN, your thread cannot be accessed by anyone, including you. This is by design. Your thread belongs to you completely.
-    </div>
-    <div class="pin-label">Create your PIN</div>
+    <div class="pin-label pin-head">Choose a PIN</div>
+    <div class="guidance pin-sub"></div>
     <div class="pin-display" id="setup-pin-display"></div>
     <div class="numpad" id="setup-numpad"></div>
   </div>
 
   <!-- CONFIRM PIN -->
   <div id="setup-confirm" class="step">
-    <div class="pin-label" style="font-size:22px; font-weight:600; color:var(--accent); margin-bottom:8px;">Confirm your PIN</div>
-    <p style="color:var(--text-dim); font-size: var(--fs-label); margin-bottom:20px;">Enter it once more to make sure.</p>
+    <div class="pin-label pin-head">Enter your PIN again</div>
+    <div class="guidance pin-sub"></div>
     <div class="pin-display" id="setup-confirm-display"></div>
     <div class="numpad" id="setup-confirm-numpad"></div>
   </div>
