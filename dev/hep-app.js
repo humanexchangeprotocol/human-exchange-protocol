@@ -243,9 +243,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // v2.177.0 (Michael, Dec 1): the install flow viewer. On the testing build only, the address
   // can say which device and browser to behave as: ?as=ios-safari, ?as=android-chrome and so on
   // (the same words the website's install page takes), with &icon=1 for "opened from its icon".
-  // In a preview the app reads and writes nothing on this device: the store is an empty one held
-  // in memory, no flag is saved, no witness is contacted, and setup stops before a PIN is asked,
-  // so a preview can never touch or replace a real chain. Nothing leaves the device.
+  // In a preview the app reads and writes nothing on this device and sends nothing anywhere: the
+  // chain store and the browser's small stores are empty ones held in memory, and any request to
+  // another address is refused. So the whole of setup can be walked (v2.179.0, Michael, Dec 1:
+  // "build this so we go through the full onboarding process") and a preview still cannot touch
+  // or replace a real chain. A reload starts it empty again.
   const PREVIEW = (function() {
     try {
       var h = location.hostname, devPath = location.pathname.indexOf('/dev/') === 0;
@@ -255,6 +257,20 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       var OSES = { ios: 1, ipad: 1, android: 1, windows: 1, mac: 1, chromeos: 1, linux: 1, other: 1 };
       if (as.length !== 2 || !OSES[as[0]] || !/^[a-z]{1,12}$/.test(as[1])) return null;
       var sv = parseInt(q.get('safari') || '26', 10);
+      // From here on this page's own localStorage and sessionStorage are throwaway copies in memory.
+      var memStore = function() {
+        var m = {};
+        return { getItem: function(k) { return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; }, setItem: function(k, v) { m[k] = String(v); }, removeItem: function(k) { delete m[k]; }, clear: function() { m = {}; }, key: function(i) { return Object.keys(m)[i] || null; }, get length() { return Object.keys(m).length; } };
+      };
+      Object.defineProperty(window, 'localStorage', { value: memStore(), configurable: true });
+      Object.defineProperty(window, 'sessionStorage', { value: memStore(), configurable: true });
+      if (window.localStorage.getItem('x') !== null || typeof window.localStorage.key !== 'function') return null;
+      // No request leaves for another address (witnesses included). The app's own files still load.
+      var realFetch = window.fetch.bind(window);
+      window.fetch = function(u, o) {
+        try { var a = new URL(typeof u === 'string' ? u : u.url, location.href); if (a.origin === location.origin) return realFetch(u, o); } catch (e) {}
+        return Promise.reject(new TypeError('preview: no network'));
+      };
       return { os: as[0], browser: as[1], icon: q.get('icon') === '1', safari: sv > 0 ? sv : 26, as: as.join('-') };
     } catch (e) { return null; }
   })();
@@ -272,7 +288,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     if (!d) {
       d = document.createElement('div'); d.id = 'preview-end';
       d.setAttribute('style', 'position:fixed; inset:0; z-index:99998; background:var(--bg, #fff); color:var(--text, #111); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:32px; text-align:center; line-height:1.5;');
-      d.innerHTML = '<p style="font-weight:600; margin:0 0 10px 0;">The preview stops here.</p><p style="margin:0 0 20px 0;">From this point setup is the same on every device: a PIN, a name, a photo.</p><button class="btn btn-primary" id="preview-end-back">Back to the first screen</button>';
+      d.innerHTML = '<p style="font-weight:600; margin:0 0 10px 0;">Not in the preview.</p><p style="margin:0 0 20px 0;">Attaching a device needs a second device and the witness network. A preview uses neither.</p><button class="btn btn-primary" id="preview-end-back">Back to the first screen</button>';
       document.body.appendChild(d);
       document.getElementById('preview-end-back').onclick = function() { d.style.display = 'none'; setupStep('welcome1'); };
     }
@@ -646,7 +662,6 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   let setupPIN = '';
 
   function setupStep(step) {
-    if (PREVIEW && step !== 'welcome1' && step !== 'choose' && step !== 'install-first') { previewEnd(); return; }
     document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
@@ -9384,7 +9399,6 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // v2.95.0 (Michael, Oct 3): import replaces this phone's chain (there is no
   // merge yet), so if the phone already holds exchanges, say so first.
   function importBackupAction() {
-    if (PREVIEW) { previewEnd(); return; }
     var acts = (state.chain || []).filter(HCP.isAct).length;
     if (!acts) { document.getElementById('import-file').click(); return; }
     var el = document.getElementById('import-sheet'); if (!el) { document.getElementById('import-file').click(); return; }
@@ -11466,7 +11480,6 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // boxes, so there is no continuing in the browser there. The button is
     // hidden on those devices; this guard is for anything that calls it anyway.
     if (detectInstallPlatform() === 'ios') return;
-    if (PREVIEW) { previewEnd(); return; }
     localStorage.setItem('hcp_dev_skip_install', '1');
     setupStep('pin');
   }
@@ -11480,6 +11493,12 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
 function init() {
+    if (PREVIEW) {
+      var pt = document.createElement('div');
+      pt.setAttribute('style', 'position:fixed; right:6px; bottom:4px; z-index:99997; font-size:10px; line-height:1; color:var(--text-faint, #999); pointer-events:none;');
+      pt.textContent = 'Preview. Nothing is saved.';
+      document.body.appendChild(pt);
+    }
     // Kick off lesson content fetch immediately. Promise resolves before user
     // can reach the Learn tab in normal flow; consumers gate on lessonsReady
     // and retry once the promise resolves if not yet loaded.
