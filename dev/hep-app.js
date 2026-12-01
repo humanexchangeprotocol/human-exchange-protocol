@@ -240,6 +240,45 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     doneDetails: null,
   };
 
+  // v2.177.0 (Michael, Dec 1): the install flow viewer. On the testing build only, the address
+  // can say which device and browser to behave as: ?as=ios-safari, ?as=android-chrome and so on
+  // (the same words the website's install page takes), with &icon=1 for "opened from its icon".
+  // In a preview the app reads and writes nothing on this device: the store is an empty one held
+  // in memory, no flag is saved, no witness is contacted, and setup stops before a PIN is asked,
+  // so a preview can never touch or replace a real chain. Nothing leaves the device.
+  const PREVIEW = (function() {
+    try {
+      var h = location.hostname, devPath = location.pathname.indexOf('/dev/') === 0;
+      var local = h === 'localhost' || h === '127.0.0.1';
+      if (!devPath && !local) return null;
+      var q = new URLSearchParams(location.search), as = (q.get('as') || '').toLowerCase().split('-');
+      var OSES = { ios: 1, ipad: 1, android: 1, windows: 1, mac: 1, chromeos: 1, linux: 1, other: 1 };
+      if (as.length !== 2 || !OSES[as[0]] || !/^[a-z]{1,12}$/.test(as[1])) return null;
+      var sv = parseInt(q.get('safari') || '26', 10);
+      return { os: as[0], browser: as[1], icon: q.get('icon') === '1', safari: sv > 0 ? sv : 26, as: as.join('-') };
+    } catch (e) { return null; }
+  })();
+  const PREVIEW_IOS_NAMES = { chrome: 'Chrome', firefox: 'Firefox', edge: 'Edge', opera: 'Opera', duckduckgo: 'DuckDuckGo', facebook: 'Facebook', instagram: 'Instagram', linkedin: 'LinkedIn' };
+  // Does the previewed browser hand a page a real install prompt?
+  function previewHasPrompt() {
+    if (!PREVIEW || PREVIEW.icon) return false;
+    var b = PREVIEW.browser, o = PREVIEW.os;
+    if (o === 'android' || o === 'chromeos') return b === 'chrome';
+    if (o === 'windows' || o === 'mac' || o === 'linux') return b === 'chrome' || b === 'edge';
+    return false;
+  }
+  function previewEnd() {
+    var d = document.getElementById('preview-end');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'preview-end';
+      d.setAttribute('style', 'position:fixed; inset:0; z-index:99998; background:var(--bg, #fff); color:var(--text, #111); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:32px; text-align:center; line-height:1.5;');
+      d.innerHTML = '<p style="font-weight:600; margin:0 0 10px 0;">The preview stops here.</p><p style="margin:0 0 20px 0;">From this point setup is the same on every device: a PIN, a name, a photo.</p><button class="btn btn-primary" id="preview-end-back">Back to the first screen</button>';
+      document.body.appendChild(d);
+      document.getElementById('preview-end-back').onclick = function() { d.style.display = 'none'; setupStep('welcome1'); };
+    }
+    d.style.display = 'flex';
+  }
+
   // v2.99.3: production and the /dev/ build share one origin, so they used to
   // share one chain in localStorage and an open production tab could overwrite
   // what dev saved. Production keeps the original key (every real user's data
@@ -365,6 +404,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // Can this device save an exchange right now? Writes a few kilobytes, waits for the disk, removes them.
     function probe() {
       var k = SK + '_probe', v = new Array(4097).join('x');
+      if (mode === 'preview') { full = false; return Promise.resolve(true); }
       if (mode === 'ls') { try { localStorage.setItem(k, v); localStorage.removeItem(k); full = false; } catch (e) { full = true; } return Promise.resolve(!full); }
       return tx(function(os) { os.put(v, k); }).then(function() { return tx(function(os) { os.delete(k); }); }).then(function() { full = false; return true; }, function(e) { console.warn('[store] probe failed:', e && e.name); full = true; return false; });
     }
@@ -375,6 +415,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
       return p;
     }
     async function init() {
+      if (PREVIEW) { mem = {}; mode = 'preview'; note = 'preview: nothing is read or saved'; return mode; }
       var flagged = lsGet(FLAG) === '1';
       var p = openDb();
       var first = await Promise.race([p, new Promise(function(r) { setTimeout(function() { r('slow'); }, 4000); })]);
@@ -430,18 +471,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     }
     function get(k) { if (mode === 'ls') return lsGet(k); return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; }
     function set(k, v) {
+      if (mode === 'preview') { mem[k] = v; return; }
       if (mode === 'ls') { try { localStorage.setItem(k, v); lsFail = null; } catch (e) { lsFail = e; failed(e); } return; }
       mem[k] = v;
       if (k === SK) { try { localStorage.setItem(FLAG, '1'); } catch (e) {} }
       track(tx(function(os) { os.put(v, k); }));
     }
     function remove(k) {
+      if (mode === 'preview') { delete mem[k]; return; }
       if (mode === 'ls') { try { localStorage.removeItem(k); } catch (e) {} return; }
       delete mem[k];
       track(tx(function(os) { os.delete(k); }));
     }
     // Delete chain: every key of this chain, the set-aside copies included.
     function wipe() {
+      if (mode === 'preview') { mem = {}; return Promise.resolve(); }
       NAMES.forEach(function(sfx) { try { localStorage.removeItem(SK + sfx); } catch (e) {} });
       try { localStorage.removeItem(FLAG); } catch (e) {}
       if (mode !== 'idb') return Promise.resolve();
@@ -450,6 +494,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     }
     // Resolves when every write made so far is on disk; rejects if one of them failed.
     function durable() {
+      if (mode === 'preview') return Promise.resolve();
       if (mode === 'ls') return lsFail ? Promise.reject(lsFail) : Promise.resolve();
       return Promise.all(out.slice()).then(function() {});
     }
@@ -601,6 +646,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   let setupPIN = '';
 
   function setupStep(step) {
+    if (PREVIEW && step !== 'welcome1' && step !== 'choose' && step !== 'install-first') { previewEnd(); return; }
     document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
     document.getElementById('setup-' + step).classList.add('active');
     // Scroll to top of setup screen
@@ -1293,7 +1339,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   function atNewCode() { var b = crypto.getRandomValues(new Uint8Array(4)); return Array.from(b).map(function(x) { return PAIR_CHARS[x % PAIR_CHARS.length]; }).join(''); }
 
   // ---- New device ----
-  function attachNewStart() { atStopPoll(); AT = AT && AT.role === 'new' ? AT : { role: 'new' }; atNewName(); }
+  function attachNewStart() { if (PREVIEW) { previewEnd(); return; } atStopPoll(); AT = AT && AT.role === 'new' ? AT : { role: 'new' }; atNewName(); }
   function atNewName() {
     atStopPoll();
     var v = (AT && AT.label) || detectDeviceType();
@@ -9338,6 +9384,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // v2.95.0 (Michael, Oct 3): import replaces this phone's chain (there is no
   // merge yet), so if the phone already holds exchanges, say so first.
   function importBackupAction() {
+    if (PREVIEW) { previewEnd(); return; }
     var acts = (state.chain || []).filter(HCP.isAct).length;
     if (!acts) { document.getElementById('import-file').click(); return; }
     var el = document.getElementById('import-sheet'); if (!el) { document.getElementById('import-file').click(); return; }
@@ -9561,6 +9608,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
   // True only during onboarding of a person who arrived via an invite.
   function inviteOnboardingActive() {
+    if (PREVIEW) return false;
     return !state.initialized && hasPendingInvite();
   }
 
@@ -11184,6 +11232,12 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   let deferredInstallPrompt = null;
 
   function setupInstallPrompt() {
+    if (PREVIEW) {
+      // The real browser's prompt is not the previewed browser's: show the banner where that browser would.
+      if (previewHasPrompt()) document.getElementById('install-banner').classList.add('show');
+      setTimeout(renderWelcomeInstall, 0);
+      return;
+    }
     // Android/Chrome — capture the native install prompt
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
@@ -11201,6 +11255,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   }
 
   function installApp() {
+    if (PREVIEW) { toast('Preview: the browser\u2019s own install box opens here'); return; }
     if (deferredInstallPrompt) {
       deferredInstallPrompt.prompt();
       deferredInstallPrompt.userChoice.then(choice => {
@@ -11218,6 +11273,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   function dismissInstall() {
     document.getElementById('install-banner').classList.remove('show');
+    if (PREVIEW) return;
     localStorage.setItem('hcp_dev_install_dismissed', '1');
   }
 
@@ -11229,6 +11285,11 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
 
   // Returns 'installed' (already in standalone), 'ios', 'android', or 'desktop'
   function detectInstallPlatform() {
+    if (PREVIEW) {
+      if (PREVIEW.icon) return 'installed';
+      if (PREVIEW.os === 'ios' || PREVIEW.os === 'ipad') return 'ios';
+      return PREVIEW.os === 'android' ? 'android' : 'desktop';
+    }
     const ua = navigator.userAgent;
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     if (isStandalone) return 'installed';
@@ -11242,6 +11303,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   // On an iPhone or iPad: is this Safari, or a browser we can name that is not?
   // Returns '' for Safari (or anything that looks exactly like it), else a name.
   function iosOtherBrowserName() {
+    if (PREVIEW) return PREVIEW_IOS_NAMES[PREVIEW.browser] || '';
     const ua = navigator.userAgent;
     if (/FBAN|FBAV|FB_IAB/.test(ua)) return 'Facebook';
     if (/Instagram/.test(ua)) return 'Instagram';
@@ -11277,6 +11339,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     add: '<span style="font-weight:600; font-size:var(--fs-caption);">Add</span>'
   };
   function safariMajorVersion() {
+    if (PREVIEW) return PREVIEW.safari;
     const m = /Version\/(\d+)/.exec(navigator.userAgent);
     return m ? parseInt(m[1], 10) : 0;
   }
@@ -11284,7 +11347,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const other = iosOtherBrowserName();
     if (other) {
       return '<p style="margin:0 0 12px 0;">You are in ' + other + '. On an iPhone or iPad, HEP is saved from Safari.</p>' +
-        '<a class="btn btn-primary" style="display:block; text-align:center; text-decoration:none;" href="x-safari-' + plainAppAddress() + '">Open in Safari</a>' +
+        '<a class="btn btn-primary" style="display:block; text-align:center; text-decoration:none;" href="' + (PREVIEW ? plainAppAddress() + '?as=' + PREVIEW.os + '-safari' : 'x-safari-' + plainAppAddress()) + '">Open in Safari</a>' +
         '<button class="wi-quiet" onclick="App.copyAppAddress(this)">Copy link</button>';
     }
     const row = (n, icon, text, small) => '<div class="wi-row"><span class="wi-n">' + n + '</span><span class="wi-ic">' + WI_ICONS[icon] + '</span><span class="wi-tx">' + text + (small ? '<span class="wi-sm">' + small + '</span>' : '') + '</span></div>';
@@ -11384,7 +11447,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     const platform = detectInstallPlatform();
     // On an iPhone or iPad an earlier "continue in browser" choice no longer
     // opens the way: the tab does not create a chain (ruled Nov 30, 2026).
-    if (platform === 'installed' || (platform !== 'ios' && localStorage.getItem('hcp_dev_skip_install'))) {
+    if (platform === 'installed' || (!PREVIEW && platform !== 'ios' && localStorage.getItem('hcp_dev_skip_install'))) {
       setupStep('pin');
     } else {
       document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
@@ -11398,12 +11461,14 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     // boxes, so there is no continuing in the browser there. The button is
     // hidden on those devices; this guard is for anything that calls it anyway.
     if (detectInstallPlatform() === 'ios') return;
+    if (PREVIEW) { previewEnd(); return; }
     localStorage.setItem('hcp_dev_skip_install', '1');
     setupStep('pin');
   }
 
   // --- Init ---
   function isDesktopBrowser() {
+    if (PREVIEW) return !PREVIEW.icon && { windows: 1, mac: 1, linux: 1, chromeos: 1 }[PREVIEW.os] === 1;
     var hasTouchScreen = navigator.maxTouchPoints > 0;
     var isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     return !hasTouchScreen && !isStandalone;
@@ -11474,6 +11539,7 @@ function init() {
     // signed peer list and log the outcome. Delayed by 5s so it does
     // not contend with initial UI render. Fire-and-forget; the
     // function swallows its own errors.
+    if (PREVIEW) return;
     setTimeout(function() { checkSeedWitnessSignedPeers(); }, 5000);
     // C.2.1 deferred attestation retry: walk the pending-attestations
     // queue and resubmit each record to the currently-configured
