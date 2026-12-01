@@ -2625,7 +2625,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var parts = [];
     if (_sensor.battery) parts.push('battery'); if (_sensor.network) parts.push('network');
     if (_sensor.light !== null) parts.push('light'); if (_sensor.pressure !== null) parts.push('pressure');
-    h += '<p class="exs-cap" style="margin:8px 0 6px">' + (parts.length ? 'Also captured automatically: ' + parts.join(', ') + '. ' : '') + 'Only hashes are stored. Raw data never leaves your device.</p>';
+    h += '<p class="exs-cap" style="margin:8px 0 6px">' + (parts.length ? 'Also captured automatically: ' + parts.join(', ') + '. ' : '') + 'Sensor readings are kept only as hashes. Your location, when it is on, is kept as it is with each exchange, on your phone and on the other person\u2019s; no server sees it.</p>';
     h += stRow('What your phone contributes', 'The signals behind your shield, and how each one reads', 'App.secSignals()');
     // Keys
     h += '<div class="exs-cap mc-group">Your key</div>';
