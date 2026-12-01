@@ -662,6 +662,21 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
   let setupPIN = '';
   let setupPinMismatch = false;
 
+  // The profile as just entered, shown back to the person at the end of the profile steps
+  // (Michael, Dec 1, 2026: "you're rewarded with your profile being built"). Read from this
+  // screen's own fields; nothing is saved or sent here.
+  function renderSetupProfile() {
+    var card = document.getElementById('setup-profdone-card'); if (!card) return;
+    var name = (document.getElementById('setup-name-input').value || '').trim();
+    var about = (document.getElementById('setup-about').value || '').trim();
+    var photo = state.declarations.photo, skills = (skillList('setup') || []).slice();
+    var h = '<div class="mc-photo">' + (photo ? '<img src="' + photo + '" alt="">' : esc((name || '?').charAt(0).toUpperCase())) + '</div>';
+    h += '<div class="pd-name">' + (name ? esc(name) : 'No name yet') + '</div>';
+    if (about) h += '<div class="pd-cap">In your own words</div><div class="pd-about">' + esc(about) + '</div>';
+    if (skills.length) h += '<div class="pd-cap">Skills and qualifications</div><div class="pd-skills">' + skills.map(function(k) { return '<span>' + esc(k) + '</span>'; }).join('') + '</div>';
+    card.innerHTML = h;
+  }
+
   function setupStep(step) {
     document.querySelectorAll('#setup .step').forEach(s => s.classList.remove('active'));
     document.getElementById('setup-' + step).classList.add('active');
@@ -673,6 +688,7 @@ const OFFLINE_SCAN_PARKED = true; // declared here, above the URL parser that re
     var profEl = document.getElementById('setup-prof');
     if (profEl) { profEl.hidden = profAt < 0 || step === 'profdone'; profEl.querySelectorAll('#setup-prof-bar i').forEach(function(seg, i) { seg.classList.toggle('on', i <= profAt); }); }
     if (step === 'welcome1') renderWelcomeInstall();
+    if (step === 'profdone') renderSetupProfile();
     if (step === 'name' && inviteOnboardingActive()) {
       var nameStepEl = document.getElementById('setup-name');
       if (nameStepEl && !document.getElementById('invite-name-hint')) {

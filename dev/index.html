@@ -701,6 +701,14 @@ textarea.exs-box-in { min-height: 72px; resize: vertical; line-height: 1.45; }
 #setup-prof { margin-bottom: 14px; }
 #setup-prof[hidden] { display: none; }
 #setup.pin-only.prof > h1 { display: none; }
+.exs-settle-check.pd-check { width: 68px; height: 68px; margin: 4px auto 0; }
+.pd-card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 16px; text-align: left; }
+.pd-card .mc-photo { width: 96px; height: 96px; font-size: 40px; margin: 0 auto 8px; }
+.pd-name { text-align: center; font-size: var(--fs-title); font-weight: 600; color: var(--text); }
+.pd-cap { font-size: var(--fs-caption); color: var(--text-dim); font-weight: 600; margin: 16px 0 4px; }
+.pd-about { font-size: var(--fs-body); color: var(--text); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pd-skills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pd-skills span { padding: 5px 12px; border-radius: 999px; background: var(--bg-input); border: 1px solid var(--border); font-size: var(--fs-caption); color: var(--text); }
 .photo-note { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: 10px; line-height: 1.4; }
 .photo-link { background: none; border: none; color: var(--accent); font-size: var(--fs-label); padding: 8px 4px; cursor: pointer; font-family: inherit; }
 .photo-btn { padding: 8px 16px; background: var(--bg-input); color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-label); }
@@ -1478,10 +1486,11 @@ button.exs-stack.single { cursor: pointer; }
 
   <!-- v2.184.0: the profile is done (Michael, Dec 1, 2026: a big check, like a settled exchange) -->
   <div id="setup-profdone" class="step" style="text-align:center;">
-    <div class="exs-settle-check" style="margin:28px auto 0;"><span class="ring"></span><svg viewBox="0 0 24 24" width="52" height="52"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-    <div class="exs-settle-t1">Congratulations</div>
-    <div class="pin-label pin-head" style="margin-top:6px;">Your profile is set up</div>
-    <button class="btn btn-primary" style="margin-top:32px;" onclick="App.setupStep('range')">Continue</button>
+    <div class="exs-settle-check pd-check"><span class="ring"></span><svg viewBox="0 0 24 24" width="34" height="34"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="pin-label pin-head" style="margin-top:12px;">Your profile is set up</div>
+    <div class="guidance pin-sub">This is what people you exchange with can see.</div>
+    <div class="pd-card" id="setup-profdone-card"></div>
+    <button class="btn btn-primary" style="margin-top:20px;" onclick="App.setupStep('range')">Continue</button>
   </div>
 
   <!-- RANGE PRIMER (single screen, replaces the 10-substep exercise) -->
