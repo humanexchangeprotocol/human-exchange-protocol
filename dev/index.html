@@ -697,6 +697,7 @@ textarea.exs-box-in { min-height: 72px; resize: vertical; line-height: 1.45; }
 /* v2.181.0: the setup photo. The circle is the button. */
 .photo-preview.photo-tap { width: 190px; height: 190px; padding: 0; cursor: pointer; font-family: inherit; margin-bottom: 10px; }
 .photo-tap-in { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--accent); font-size: var(--fs-label); font-weight: 600; }
+.photo-note { font-size: var(--fs-caption); color: var(--text-dim); text-align: center; margin-top: 10px; line-height: 1.4; }
 .photo-link { background: none; border: none; color: var(--accent); font-size: var(--fs-label); padding: 8px 4px; cursor: pointer; font-family: inherit; }
 .photo-btn { padding: 8px 16px; background: var(--bg-input); color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-label); }
 .photo-btn:active { border-color: var(--accent); }
@@ -1424,6 +1425,7 @@ button.exs-stack.single { cursor: pointer; }
       <button type="button" class="photo-preview photo-tap" id="setup-photo-preview" onclick="App.capturePhoto()"><span class="photo-tap-in"><svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true"><path fill="currentColor" d="M9 4h6l1.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.500a2 2 0 0 1 2-2h3.500L9 4zm3 4.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zm0 2a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z" fill-rule="evenodd"/></svg><span>Open camera</span></span></button>
       <button type="button" class="photo-link" id="setup-photo-retake" style="display:none;" onclick="App.capturePhoto()">Retake</button>
       <button type="button" class="photo-link" onclick="App.uploadPhoto()">Choose a photo instead</button>
+      <div class="photo-note">You can change your photo any time in your profile.</div>
       <input type="file" id="photo-file-input" accept="image/*" style="display:none" onchange="App.handlePhotoFile(event)">
       <input type="file" id="photo-capture-input" accept="image/*" capture="user" style="display:none" onchange="App.handlePhotoFile(event)">
     </div>
